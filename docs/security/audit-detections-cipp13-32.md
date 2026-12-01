@@ -60,7 +60,7 @@ ScheduledTask in the same shape as the live CompromiseSweep task:
 **Engine changes**
 
 - `Test-CIPPAuditLogRules` stamps three fields on every record:
-  - `CIPPActorClass`: MSP, CIPP, Microsoft, OtherPartner, App or Tenant. Computed by `Get-CIPPAuditActorClass`.
+  - `CIPPActorClass`: MSP, CIPP, Microsoft, OtherPartner, AllowedApp, App or Tenant. Computed by `Get-CIPPAuditActorClass`. AllowedApp is a service principal listed in the `CIPP_AUDIT_APP_ALLOWLIST` app setting (app ids or object ids); its alerts open no PSA ticket (Vikunja MSP-3).
   - `CIPPActorIsMSP`: `True` or `False`.
   - `CIPPActorDetail`.
 - How the classifier decides:

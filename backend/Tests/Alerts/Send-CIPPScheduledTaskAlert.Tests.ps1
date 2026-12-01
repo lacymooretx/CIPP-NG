@@ -19,11 +19,12 @@ BeforeAll {
     function Send-CIPPAlert {
         param($Type, $Title, $HTMLContent, $JSONContent, $TenantFilter, $altEmail, $altWebhook,
             $APIName, $SchemaSource, $InvokingCommand, $Headers, $TableName, $RowKey,
-            $Attachments, $AffectedUser, [switch]$UseStandardizedSchema)
+            $Attachments, $AffectedUser, $ConnectWiseTrackKey, [switch]$UseStandardizedSchema)
     }
     function Write-LogMessage { param($API, $tenant, $message, $sev, $LogData, $headers) }
 
     . (Join-Path $BackendRoot 'Modules/CIPPCore/Public/ConvertTo-PSAHtml.ps1')
+    . (Join-Path $BackendRoot 'Modules/CIPPCore/Public/Alerts/Get-CIPPAlertTicketTrackKey.ps1')
     . (Join-Path $BackendRoot 'Modules/CIPPCore/Public/GraphHelper/Get-AlertContentHash.ps1')
     . $FunctionPath
 
@@ -70,8 +71,9 @@ Describe 'Send-CIPPScheduledTaskAlert - PSA snooze links' {
         }
 
         Mock -CommandName Send-CIPPAlert -MockWith {
-            param($Type, $Title, $HTMLContent, $JSONContent, $TenantFilter, $AffectedUser, $PSAReference, $PSATicketId, $PSAConsolidationKey)
+            param($Type, $Title, $HTMLContent, $JSONContent, $TenantFilter, $AffectedUser, $PSAReference, $PSATicketId, $PSAConsolidationKey, $ConnectWiseTrackKey)
             $script:SentAlerts.Add([pscustomobject]@{
+                    ConnectWiseTrackKey = $ConnectWiseTrackKey
                     Type                = $Type
                     Title               = $Title
                     HTMLContent         = $HTMLContent
@@ -184,6 +186,23 @@ Describe 'Send-CIPPScheduledTaskAlert - PSA snooze links' {
 
             @($script:SentAlerts.PSAConsolidationKey) | Should -Be @('contoso.com|task-1|user1@contoso.com', 'contoso.com|task-1|user2@contoso.com')
             @($script:SentAlerts.Title) | Should -Be @('Alert - contoso.com - Users without MFA - User One (user1@contoso.com)', 'Alert - contoso.com - Users without MFA - User Two (user2@contoso.com)')
+        }
+
+        It 'tracks the storage quota alert''s ConnectWise ticket so it can close on clear (MSP-3)' {
+            $script:LinkTicketsToUsers = $false
+            $script:TaskInfo.Command = 'Get-CIPPAlertStorageQuota'
+
+            Send-CIPPScheduledTaskAlert -Results $script:Results -TaskInfo $script:TaskInfo -TenantFilter 'contoso.com' -TaskType 'Alert'
+
+            $script:SentAlerts[0].ConnectWiseTrackKey | Should -Be 'get-cippalertstoragequota|contoso.com'
+        }
+
+        It 'does not track other alerts' {
+            $script:LinkTicketsToUsers = $false
+
+            Send-CIPPScheduledTaskAlert -Results $script:Results -TaskInfo $script:TaskInfo -TenantFilter 'contoso.com' -TaskType 'Alert'
+
+            $script:SentAlerts[0].ConnectWiseTrackKey | Should -BeNullOrEmpty
         }
 
         It 'leaves the reference out of the key' {

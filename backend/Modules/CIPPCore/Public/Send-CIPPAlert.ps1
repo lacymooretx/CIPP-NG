@@ -28,6 +28,8 @@ function Send-CIPPAlert {
         # Separate from PSATicketId, which HaloPSA also honours and which scheduled tasks set.
         $ConnectWiseNoteTicketId,
         $ConnectWiseTicketWindow,
+        # ConnectWise only: one tracked ticket per alert and tenant, closed when the alert clears (Get-CIPPAlertTicketTrackKey).
+        $ConnectWiseTrackKey,
         [switch]$UseStandardizedSchema,
         # push only: the CIPP user (UPN) whose registered devices receive it
         $TargetUser,
@@ -481,6 +483,9 @@ function Send-CIPPAlert {
                 }
                 if ($ConnectWiseTicketWindow) {
                     $Alert.ConnectWiseTicketWindow = $ConnectWiseTicketWindow
+                }
+                if ($ConnectWiseTrackKey) {
+                    $Alert.ConnectWiseTrackKey = $ConnectWiseTrackKey
                 }
                 if ($PSAConsolidationKey) {
                     # Optional stable key for PSA extensions that support consolidation.

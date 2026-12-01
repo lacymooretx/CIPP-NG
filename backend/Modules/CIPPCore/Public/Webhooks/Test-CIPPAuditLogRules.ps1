@@ -520,6 +520,8 @@ function Test-CIPPAuditLogRules {
         # admins (CIPPActorClass / CIPPActorIsMSP, see Get-CIPPAuditActorClass).
         $MspTenantIds = @(@($env:TenantID) + @(([string]$env:CIPP_MSP_TENANT_IDS) -split '[,;\s]+') | Where-Object { $_ })
         $CippAppId = [string]$env:ApplicationID
+        # Vikunja MSP-3: our own automation's service principals, classed AllowedApp (no PSA ticket).
+        $AllowedAppIds = @(([string]$env:CIPP_AUDIT_APP_ALLOWLIST) -split '[,;\s]+' | Where-Object { $_ })
 
         try {
             $LogCount = $Rows.count
@@ -731,7 +733,7 @@ function Test-CIPPAuditLogRules {
                     # Aspendora fork addition (Vikunja CIPP-32). Strings, so a rule matches them with a plain
                     # 'Equals to' / 'Not in' condition. A failure here must never drop the record.
                     try {
-                        $ActorClass = Get-CIPPAuditActorClass -Record $Source -MappedUserId $Data.CIPPUserId -MspTenantIds $MspTenantIds -CippAppId $CippAppId -PartnerUserLookup $PartnerUserLookup
+                        $ActorClass = Get-CIPPAuditActorClass -Record $Source -MappedUserId $Data.CIPPUserId -MspTenantIds $MspTenantIds -CippAppId $CippAppId -PartnerUserLookup $PartnerUserLookup -AllowedAppIds $AllowedAppIds
                         $Flattened['CIPPActorClass'] = [string]$ActorClass.Class
                         $Flattened['CIPPActorIsMSP'] = [string]$ActorClass.IsMsp
                         $Flattened['CIPPActorDetail'] = [string]$ActorClass.Detail

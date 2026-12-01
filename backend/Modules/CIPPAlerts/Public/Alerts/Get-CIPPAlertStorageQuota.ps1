@@ -105,17 +105,36 @@ function Get-CIPPAlertStorageQuota {
     $Now = (Get-Date).ToUniversalTime()
     $Decision = Select-CIPPStorageAlertToNotify -Findings $Findings -Prior $Prior -Now $Now -ReNotifyDays $ReNotifyDays
 
+    # ---- tracked ConnectWise ticket (Vikunja MSP-3) --------------------------------------------
+    # One ticket per tenant, closed here once nothing is at risk (Close-ConnectWiseAlertTicket). While one
+    # is open, every at-risk mailbox is confirmed live, not just the ones about to notify: a held mailbox
+    # that only the lagging report still shows as full would otherwise keep the ticket open for ever.
+    $TrackKey = Get-CIPPAlertTicketTrackKey -CmdletName $CmdletName -TenantFilter $TenantFilter
+    $TrackedTicket = $null
+    if ($TrackKey) {
+        try { $TrackedTicket = Get-ConnectWiseAlertTicket -TrackKey $TrackKey } catch {
+            Write-LogMessage -API 'Alerts' -tenant $TenantFilter -sev Warning -message "Storage quota alert: could not read the tracked ConnectWise ticket, so it is not checked for closing this run. $($_.Exception.Message)"
+        }
+    }
+
+    $ReadLiveBytes = {
+        param($Upn)
+        $Stats = New-ExoRequest -tenantid $TenantFilter -cmdlet 'Get-MailboxStatistics' -cmdParams @{ Identity = $Upn } | Select-Object -First 1
+        if (-not $Stats -or -not $Stats.TotalItemSize) { throw 'no statistics returned' }
+        $LiveUsed = [long](Get-ExoOnlineStringBytes -SizeString ([string]$Stats.TotalItemSize))
+        if ($Stats.TotalDeletedItemSize) { $LiveUsed += [long](Get-ExoOnlineStringBytes -SizeString ([string]$Stats.TotalDeletedItemSize)) }
+        $LiveUsed
+    }
+
     # ---- live confirmation ---------------------------------------------------------------
-    # Only what would notify, so a held mailbox costs no Exchange call. This runs before the state is
-    # saved: a false finding recorded as notified would hold back the real alert when it later fills.
-    if (@($Decision.Notify).Count -gt 0) {
+    # Only what would notify (plus everything at risk while a tracked ticket is open), so a held mailbox
+    # usually costs no Exchange call. This runs before the state is saved: a false finding recorded as
+    # notified would hold back the real alert when it later fills.
+    if (@($Decision.Notify).Count -gt 0 -or ($TrackedTicket -and @($Risk.AtRisk).Count -gt 0)) {
         $Confirmed = foreach ($M in @($Risk.AtRisk)) {
-            if ("Mailbox:$($M.Upn)" -notin @($Decision.Notify.Key)) { $M; continue }
+            if (-not $TrackedTicket -and "Mailbox:$($M.Upn)" -notin @($Decision.Notify.Key)) { $M; continue }
             try {
-                $Stats = New-ExoRequest -tenantid $TenantFilter -cmdlet 'Get-MailboxStatistics' -cmdParams @{ Identity = $M.Upn } | Select-Object -First 1
-                if (-not $Stats -or -not $Stats.TotalItemSize) { throw 'no statistics returned' }
-                $LiveUsed = [long](Get-ExoOnlineStringBytes -SizeString ([string]$Stats.TotalItemSize))
-                if ($Stats.TotalDeletedItemSize) { $LiveUsed += [long](Get-ExoOnlineStringBytes -SizeString ([string]$Stats.TotalDeletedItemSize)) }
+                $LiveUsed = & $ReadLiveBytes $M.Upn
                 $M.UsedBytes = $LiveUsed
                 $M.PercentUsed = [math]::Round(($LiveUsed / [double]$M.HardBytes) * 100, 1)
                 if ($M.PercentUsed -ge $Threshold) { $M }
@@ -150,6 +169,43 @@ function Get-CIPPAlertStorageQuota {
             }
         })
     $null = Write-AlertTrace -cmdletName $CmdletName -tenantFilter $TenantFilter -data $CurrentItems
+
+    # ---- close on clear (Vikunja MSP-3, todo-cipp-bugs #10 B) ---------------------------------
+    # Nothing at risk after live confirmation: re-read every mailbox this tenant was alerted for, live,
+    # and close the ticket only if all of them are under the threshold. A failed read keeps it open.
+    if ($TrackedTicket -and @($Risk.AtRisk).Count -eq 0) {
+        $Lines = [System.Collections.Generic.List[string]]::new()
+        $StillFull = $false
+        $ReportByUpn = @{}
+        foreach ($Row in @($Mailboxes)) { if ($Row.userPrincipalName) { $ReportByUpn[[string]$Row.userPrincipalName] = $Row } }
+        foreach ($Key in @($Prior.Keys | Sort-Object)) {
+            $Upn = ([string]$Key) -replace '^Mailbox:', ''
+            $Hard = 0L
+            try { $Hard = [long]($ReportByUpn[$Upn].prohibitSendReceiveQuotaInBytes ?? 0) } catch {}
+            try {
+                $LiveUsed = & $ReadLiveBytes $Upn
+                if ($Hard -gt 0) {
+                    $Pct = [math]::Round(($LiveUsed / [double]$Hard) * 100, 1)
+                    if ($Pct -ge $Threshold) { $StillFull = $true }
+                    $Lines.Add("- $($Upn): now $Pct% full ($([math]::Round($LiveUsed / 1GB, 2)) GB of $([math]::Round($Hard / 1GB, 2)) GB)")
+                } else {
+                    $Lines.Add("- $($Upn): now $([math]::Round($LiveUsed / 1GB, 2)) GB used (quota not in the usage report)")
+                }
+            } catch {
+                $StillFull = $true
+                Write-LogMessage -API 'Alerts' -tenant $TenantFilter -sev Warning -message "Storage quota alert: could not re-check $Upn live, so ticket $($TrackedTicket.TicketID) stays open this run. $($_.Exception.Message)"
+            }
+        }
+        if (-not $StillFull) {
+            $Central = try { [System.TimeZoneInfo]::FindSystemTimeZoneById('America/Chicago') } catch { try { [System.TimeZoneInfo]::FindSystemTimeZoneById('Central Standard Time') } catch { $null } }
+            $CheckedAt = if ($Central) { [System.TimeZoneInfo]::ConvertTime([datetimeoffset]::UtcNow, $Central).ToString('yyyy-MM-dd HH:mm') + ' US Central' } else { [datetimeoffset]::UtcNow.ToString('yyyy-MM-dd HH:mm') + ' UTC' }
+            $NoteText = "Resolved: no mailbox in $TenantFilter is at or above $Threshold% of its quota any more (checked live $CheckedAt).`n$(if ($Lines.Count) { ($Lines -join "`n") + "`n" })Closed automatically by CIPP. If a mailbox fills again, a new ticket is opened."
+            $Close = Close-ConnectWiseAlertTicket -TrackKey $TrackKey -Text $NoteText -TenantFilter $TenantFilter
+            if (-not $Close.Success -and $Close.Action -ne 'NotConfigured') {
+                Write-LogMessage -API 'Alerts' -tenant $TenantFilter -sev Warning -message "Storage quota alert: tracked ticket $($TrackedTicket.TicketID) not closed: $($Close.Message)"
+            }
+        }
+    }
 
     if (@($Decision.Notify).Count -eq 0) { return }
 

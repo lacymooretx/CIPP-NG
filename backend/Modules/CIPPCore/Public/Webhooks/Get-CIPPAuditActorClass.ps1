@@ -19,6 +19,10 @@ function Get-CIPPAuditActorClass {
           Microsoft    Exchange / Entra service actors: 'NT AUTHORITY\...', 'NT SERVICE\...', S-1-5-18, and UserType
                        3 (DcAdmin) or 4 (System).
           OtherPartner A delegated admin from a partner tenant that is NOT one of the MSP's own.
+          AllowedApp   An application / service principal on the MSP's allowlist (CIPP_AUDIT_APP_ALLOWLIST app setting:
+                       app ids or service principal object ids, comma separated). Known automation of our own, such as
+                       the role churn behind the 2026-10-18 storm (Vikunja MSP-3). Not IsMsp, so rules that exclude the
+                       MSP are unchanged; Invoke-CIPPWebhookProcessing opens no PSA ticket for it.
           App          Any other application / service principal acting in the tenant.
           Tenant       Everything else: an account of the customer tenant itself.
 
@@ -35,6 +39,8 @@ function Get-CIPPAuditActorClass {
         The CIPP application id.
     .PARAMETER PartnerUserLookup
         Hashtable keyed by partner user object id (Get-CIPPPartnerUserLookup).
+    .PARAMETER AllowedAppIds
+        App ids or service principal object ids classed as AllowedApp instead of App.
     .FUNCTIONALITY
         Internal
     #>
@@ -44,7 +50,8 @@ function Get-CIPPAuditActorClass {
         $MappedUserId,
         [string[]]$MspTenantIds = @(),
         [string]$CippAppId,
-        [hashtable]$PartnerUserLookup = @{}
+        [hashtable]$PartnerUserLookup = @{},
+        [string[]]$AllowedAppIds = @()
     )
 
     $MspIds = @($MspTenantIds | Where-Object { $_ } | ForEach-Object { ([string]$_).Trim().ToLowerInvariant() })
@@ -107,6 +114,16 @@ function Get-CIPPAuditActorClass {
     }
 
     if ($UserId -like 'ServicePrincipal_*' -or [string]$Record.UserType -in @('5', '6', 'Application', 'ServicePrincipal')) {
+        $Allowed = @($AllowedAppIds | Where-Object { $_ } | ForEach-Object { ([string]$_).Trim().ToLowerInvariant() })
+        if ($Allowed.Count -gt 0) {
+            $Ids = @(
+                $(if ($UserId -like 'ServicePrincipal_*') { $UserId.Substring(17) })
+                $Record.AppId, $Record.ClientAppId, $Record.ApplicationId, $Record.ActorAppId
+                $(if ($MappedUserId -and $MappedUserId -isnot [string]) { $MappedUserId.appId; $MappedUserId.id })
+            ) | Where-Object { $_ } | ForEach-Object { ([string]$_).Trim().ToLowerInvariant() }
+            $Hit = @($Ids | Where-Object { $Allowed -contains $_ }) | Select-Object -First 1
+            if ($Hit) { return & $Result 'AllowedApp' "Allowlisted application $UserId ($Hit)" }
+        }
         return & $Result 'App' $UserId
     }
 

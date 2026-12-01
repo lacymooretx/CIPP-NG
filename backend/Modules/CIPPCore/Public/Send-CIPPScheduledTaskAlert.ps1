@@ -430,6 +430,14 @@ function Send-CIPPScheduledTaskAlert {
                     if ($TaskAffectedUser) { $PsaParams.AffectedUser = $TaskAffectedUser }
                     if ($TaskAffectedDevice) { $PsaParams.AffectedDevice = $TaskAffectedDevice }
                     if ($TaskPsaPriority) { $PsaParams.PsaTicketPriority = $TaskPsaPriority }
+                    # Alerts that can tell when they clear keep one ConnectWise ticket per tenant and close it
+                    # themselves (Vikunja MSP-3). Only this consolidated path: ConnectWise never takes the per-user split.
+                    try {
+                        $CwTrackKey = Get-CIPPAlertTicketTrackKey -CmdletName $TaskInfo.Command -TenantFilter $TenantFilter
+                        if ($CwTrackKey) { $PsaParams.ConnectWiseTrackKey = $CwTrackKey }
+                    } catch {
+                        Write-Information "No ConnectWise track key for $($TaskInfo.Command): $($_.Exception.Message)"
+                    }
                     $Outcomes.Add([pscustomobject]@{ Channel = 'PSA'; Result = [string]((Send-CIPPAlert @PsaParams) -join ' ') })
                 }
             }

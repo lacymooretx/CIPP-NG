@@ -16,6 +16,7 @@ BeforeAll {
     function New-GradientAlert { param($Title, $Description, $Client) }
     function New-ConnectWiseTicket { param($Title, $Description, $Client) }
     function Add-ConnectWiseTicketNote { param($TicketId, $Text, $ExpectedCompanyId, [switch]$RequireOpen, $Configuration) }
+    function Get-ConnectWiseAlertTicket { param($TrackKey, [switch]$IncludeClosed) }
     function ConvertFrom-CIPPHtmlToText { param($Html) "text:$Html" }
     function New-GraphGetRequest { param($uri, $tenantid, $AsApp) }
     function Write-LogMessage { param($API, $tenant, $message, $sev, $LogData, $headers) }
@@ -504,5 +505,73 @@ Describe 'New-CippExtAlert - HaloPSA ignores the ConnectWise note ticket' {
         New-CippExtAlert -Alert ([pscustomobject]@{ TenantId = 'contoso.com'; AlertTitle = 't'; AlertText = 'b'; ConnectWiseNoteTicketId = 60047 })
 
         $script:HaloTicketId | Should -BeNullOrEmpty
+    }
+}
+
+Describe 'New-CippExtAlert - ConnectWise tracked alert ticket (MSP-3 close-on-clear)' {
+    BeforeEach {
+        $script:TrackRow = $null
+        $script:SavedRow = $null
+        Mock -CommandName Get-CIPPTable -MockWith { param([string]$TableName) @{ TableName = $TableName } }
+        Mock -CommandName Get-Tenants -MockWith { [pscustomobject]@{ customerId = 'customer-guid'; defaultDomainName = 'contoso.com' } }
+        Mock -CommandName Write-LogMessage -MockWith { }
+        Mock -CommandName New-ConnectWiseTicket -MockWith { 'Ticket created in ConnectWise: 60500' }
+        Mock -CommandName Add-ConnectWiseTicketNote -MockWith { [pscustomobject]@{ Success = $true; Message = 'Added an internal note to ConnectWise ticket 60450 (x).' } }
+        Mock -CommandName Add-CIPPAzDataTableEntity -MockWith { param($TableName, $Entity, [switch]$Force) $script:SavedRow = $Entity }
+        Mock -CommandName Get-ConnectWiseAlertTicket -MockWith { $script:TrackRow }
+        Mock -CommandName Get-CIPPAzDataTableEntity -MockWith {
+            param($TableName, $Filter)
+            if ($Filter -like '*ConnectWiseMapping*') { return [pscustomobject]@{ RowKey = 'customer-guid'; IntegrationId = '250' } }
+            [pscustomobject]@{ config = (@{ ConnectWise = @{ enabled = $true; BaseURL = 'https://cw.invalid' } } | ConvertTo-Json -Depth 5) }
+        }
+        $script:QuotaAlert = @{ TenantId = 'contoso.com'; AlertTitle = '[CIPP] Storage quota'; AlertText = '<p>amber 91%</p>'; ConnectWiseTrackKey = 'get-cippalertstoragequota|contoso.com' }
+    }
+
+    It 'opens a ticket and records it under the track key' {
+        $Result = New-CippExtAlert -Alert ([pscustomobject]$script:QuotaAlert)
+
+        $Result | Should -Be 'Ticket created in ConnectWise: 60500'
+        $script:SavedRow.PartitionKey | Should -Be 'ConnectWiseAlertTicket'
+        $script:SavedRow.RowKey | Should -Be 'get-cippalertstoragequota|contoso.com'
+        $script:SavedRow.TicketID | Should -Be '60500'
+        $script:SavedRow.CompanyId | Should -Be '250'
+        $script:SavedRow.ContainsKey('ClosedUtc') | Should -BeFalse
+    }
+
+    It 'adds a repeat notification as a note on the open tracked ticket' {
+        $script:TrackRow = [pscustomobject]@{ TicketID = '60450' }
+        New-CippExtAlert -Alert ([pscustomobject]$script:QuotaAlert) | Out-Null
+
+        Should -Invoke New-ConnectWiseTicket -Times 0 -Exactly
+        Should -Invoke Add-CIPPAzDataTableEntity -Times 0 -Exactly
+        Should -Invoke Add-ConnectWiseTicketNote -Times 1 -Exactly -ParameterFilter { $TicketId -eq 60450 -and $ExpectedCompanyId -eq 250 -and $RequireOpen -and $Text -like '*already open for the same alert*' }
+    }
+
+    It 'opens and records a new ticket when the tracked one was closed by hand' {
+        $script:TrackRow = [pscustomobject]@{ TicketID = '60450' }
+        Mock -CommandName Add-ConnectWiseTicketNote -MockWith { [pscustomobject]@{ Success = $false; Message = 'Ticket 60450 is closed. Nothing was posted.' } }
+        New-CippExtAlert -Alert ([pscustomobject]$script:QuotaAlert) | Out-Null
+
+        Should -Invoke New-ConnectWiseTicket -Times 1 -Exactly
+        $script:SavedRow.TicketID | Should -Be '60500'
+        Should -Invoke Write-LogMessage -Times 0 -Exactly -ParameterFilter { $sev -eq 'Warning' }
+    }
+
+    It 'still opens a ticket when the tracked row cannot be read' {
+        Mock -CommandName Get-ConnectWiseAlertTicket -MockWith { throw 'table down' }
+        New-CippExtAlert -Alert ([pscustomobject]$script:QuotaAlert) | Out-Null
+
+        Should -Invoke New-ConnectWiseTicket -Times 1 -Exactly
+        Should -Invoke Write-LogMessage -Times 1 -Exactly -ParameterFilter { $sev -eq 'Warning' }
+    }
+
+    It 'tracks nothing for an alert without a track key' {
+        $script:QuotaAlert.Remove('ConnectWiseTrackKey')
+        $script:TrackRow = [pscustomobject]@{ TicketID = '60450' }
+        New-CippExtAlert -Alert ([pscustomobject]$script:QuotaAlert) | Out-Null
+
+        Should -Invoke Get-ConnectWiseAlertTicket -Times 0 -Exactly
+        Should -Invoke New-ConnectWiseTicket -Times 1 -Exactly
+        Should -Invoke Add-CIPPAzDataTableEntity -Times 0 -Exactly
     }
 }

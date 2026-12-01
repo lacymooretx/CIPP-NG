@@ -301,7 +301,13 @@ function Invoke-CippWebhookProcessing {
                 if ($Data.Operation -eq 'Add member to role.' -and -not $CIPPAlert.ConnectWiseNoteTicketId) {
                     $CIPPAlert.ConnectWiseTicketWindow = 'RoleGrant'
                 }
-                Send-CIPPAlert @CIPPAlert
+                # Our own allowlisted automation (CIPP_AUDIT_APP_ALLOWLIST, Vikunja MSP-3) opens no ticket. The email and
+                # webhook actions still run, and a rule can drop those too with CIPPActorClass not equal to AllowedApp.
+                if ([string]$Data.CIPPActorClass -eq 'AllowedApp') {
+                    Write-LogMessage -API 'Webhook Alerts' -tenant $TenantFilter -message "No PSA ticket for '$($GeneratePSA.title)': the actor is an allowlisted application ($($Data.CIPPActorDetail))." -sev Info
+                } else {
+                    Send-CIPPAlert @CIPPAlert
+                }
             }
             'generateWebhook' {
                 $CippAlert = @{

@@ -247,6 +247,30 @@ function New-CippExtAlert {
                                 Write-LogMessage -API 'Alerts' -tenant $Alert.TenantId -message "ConnectWise: raising a new ticket because the ticket window could not be used: $($_.Exception.Message)" -sev Warning
                             }
                         }
+                        # A tracked alert (Get-CIPPAlertTicketTrackKey, Vikunja MSP-3) keeps one ticket per tenant: while
+                        # it is open a repeat notification becomes a note on it, and the alert closes it when the
+                        # condition clears (Close-ConnectWiseAlertTicket). A closed or unreadable ticket opens a new one.
+                        $TrackTable = $null
+                        if (-not $NotePosted -and $Alert.ConnectWiseTrackKey) {
+                            try {
+                                $TrackTable = Get-CIPPTable -TableName 'PSATickets'
+                                $TrackRow = Get-ConnectWiseAlertTicket -TrackKey $Alert.ConnectWiseTrackKey
+                                if ($TrackRow) {
+                                    $CompanyId = [int]($MappedId | Select-Object -Last 1)
+                                    $NoteText = "$($Alert.AlertTitle)`n`nFiled here instead of opening a new ticket: this ticket is already open for the same alert in this tenant. CIPP closes it automatically once the condition clears.`n`n$(ConvertFrom-CIPPHtmlToText -Html $Alert.AlertText)"
+                                    $Note = Add-ConnectWiseTicketNote -TicketId ([int]$TrackRow.TicketID) -Text $NoteText -ExpectedCompanyId $CompanyId -RequireOpen -Configuration $Configuration.ConnectWise
+                                    if ($Note.Success) {
+                                        $NotePosted = $true
+                                        $Note.Message
+                                    } else {
+                                        $TrackSev = if ("$($Note.Message)" -match 'is closed') { 'Info' } else { 'Warning' }
+                                        Write-LogMessage -API 'Alerts' -tenant $Alert.TenantId -message "ConnectWise: raising a new ticket instead of a note on tracked ticket $($TrackRow.TicketID): $($Note.Message)" -sev $TrackSev
+                                    }
+                                }
+                            } catch {
+                                Write-LogMessage -API 'Alerts' -tenant $Alert.TenantId -message "ConnectWise: raising a new ticket because the tracked ticket could not be used: $($_.Exception.Message)" -sev Warning
+                            }
+                        }
                         if (-not $NotePosted) {
                             $TicketResult = New-ConnectWiseTicket -Title $Alert.AlertTitle -Description $Alert.AlertText -Client $MappedId
                             if ($WindowRowKey -and "$TicketResult" -match 'Ticket created in ConnectWise: (\d+)') {
@@ -254,6 +278,21 @@ function New-CippExtAlert {
                                     Add-CIPPAzDataTableEntity @WindowTable -Entity @{ PartitionKey = 'ConnectWiseAlertWindow'; RowKey = $WindowRowKey; TicketID = [string]$Matches[1]; OpenedUtc = [datetimeoffset]::UtcNow.ToString('o') } -Force
                                 } catch {
                                     Write-LogMessage -API 'Alerts' -tenant $Alert.TenantId -message "ConnectWise: could not record ticket window $WindowRowKey, so the next alert may open another ticket: $($_.Exception.Message)" -sev Warning
+                                }
+                            }
+                            if ($Alert.ConnectWiseTrackKey -and "$TicketResult" -match 'Ticket created in ConnectWise: (\d+)') {
+                                try {
+                                    if (-not $TrackTable) { $TrackTable = Get-CIPPTable -TableName 'PSATickets' }
+                                    Add-CIPPAzDataTableEntity @TrackTable -Entity @{
+                                        PartitionKey = 'ConnectWiseAlertTicket'
+                                        RowKey       = [string]$Alert.ConnectWiseTrackKey
+                                        TicketID     = [string]$Matches[1]
+                                        CompanyId    = [string]($MappedId | Select-Object -Last 1)
+                                        TenantFilter = [string]$Alert.TenantId
+                                        OpenedUtc    = [datetimeoffset]::UtcNow.ToString('o')
+                                    } -Force
+                                } catch {
+                                    Write-LogMessage -API 'Alerts' -tenant $Alert.TenantId -message "ConnectWise: could not record tracked ticket for $($Alert.ConnectWiseTrackKey), so it will not close itself: $($_.Exception.Message)" -sev Warning
                                 }
                             }
                             $TicketResult

@@ -15,6 +15,16 @@ BeforeAll {
     . (Join-Path $RepoRoot 'Modules/CIPPCore/Public/Storage/Get-CIPPMailboxQuotaRisk.ps1')
     . (Join-Path $RepoRoot 'Modules/CIPPCore/Public/Storage/Select-CIPPStorageAlertToNotify.ps1')
     . (Join-Path $RepoRoot 'Modules/CIPPAlerts/Public/Alerts/Get-CIPPAlertStorageQuota.ps1')
+    . (Join-Path $RepoRoot 'Modules/CIPPCore/Public/Alerts/Get-CIPPAlertTicketTrackKey.ps1')
+    . (Join-Path $RepoRoot 'Modules/CippExtensions/Public/ConnectWise/Get-ConnectWiseAlertTicket.ps1')
+    function Close-ConnectWiseAlertTicket {
+        param($TrackKey, $Text, $TenantFilter, $Configuration)
+        $script:Closed.Add([pscustomobject]@{ TrackKey = $TrackKey; Text = $Text })
+        [pscustomobject]@{ Success = $true; Action = 'Closed'; Message = 'closed' }
+    }
+    function Set-TrackedTicket {
+        Add-CIPPAzDataTableEntity -TableName 'PSATickets' -Entity @{ PartitionKey = 'ConnectWiseAlertTicket'; RowKey = 'get-cippalertstoragequota|contoso.com'; TicketID = '60500'; CompanyId = '250' }
+    }
 
     function Test-CIPPTenantManaged { param($TenantFilter) [pscustomobject]@{ IsManaged = $script:Managed } }
     function New-GraphGetRequest {
@@ -56,6 +66,80 @@ Describe 'Get-CIPPAlertStorageQuota' {
         $script:LiveStats = @{}
         $script:ExoCalls = [System.Collections.Generic.List[string]]::new()
         $script:Logged = [System.Collections.Generic.List[string]]::new()
+        $script:Closed = [System.Collections.Generic.List[object]]::new()
+    }
+
+    Context 'close on clear (Vikunja MSP-3)' {
+        It 'closes the tracked ticket once the alerted mailbox is under the threshold live, with the live figure' {
+            $script:Mailboxes = @(New-Mailbox 'amber@contoso.com' 91)
+            $script:LiveStats['amber@contoso.com'] = [pscustomobject]@{ TotalItemSize = [long](91GB) }
+            $null = Invoke-Alert
+            Set-TrackedTicket
+
+            $script:Mailboxes = @(New-Mailbox 'amber@contoso.com' 40)
+            $script:LiveStats['amber@contoso.com'] = [pscustomobject]@{ TotalItemSize = [long](38GB); TotalDeletedItemSize = [long](2GB) }
+            Invoke-Alert | Should -BeNullOrEmpty
+
+            $script:Closed | Should -HaveCount 1
+            $script:Closed[0].TrackKey | Should -Be 'get-cippalertstoragequota|contoso.com'
+            $script:Closed[0].Text | Should -BeLike '*Resolved*US Central*amber@contoso.com: now 40% full*'
+        }
+
+        It 'keeps the ticket open while a mailbox the report still shows as full is full live' {
+            $script:Mailboxes = @(New-Mailbox 'amber@contoso.com' 91)
+            $script:LiveStats['amber@contoso.com'] = [pscustomobject]@{ TotalItemSize = [long](91GB) }
+            $null = Invoke-Alert
+            Set-TrackedTicket
+
+            Invoke-Alert | Should -BeNullOrEmpty
+            $script:Closed | Should -HaveCount 0
+        }
+
+        It 'closes when only the lagging report still shows the mailbox as full (the 3E NDT case)' {
+            $script:Mailboxes = @(New-Mailbox 'ken@contoso.com' 94)
+            $script:LiveStats['ken@contoso.com'] = [pscustomobject]@{ TotalItemSize = [long](94GB) }
+            $null = Invoke-Alert
+            Set-TrackedTicket
+
+            # Held at its band, so without a tracked ticket it would never be re-read live.
+            $script:LiveStats['ken@contoso.com'] = [pscustomobject]@{ TotalItemSize = [long](32GB) }
+            Invoke-Alert | Should -BeNullOrEmpty
+
+            $script:Closed | Should -HaveCount 1
+            $script:Closed[0].Text | Should -BeLike '*ken@contoso.com: now 32% full*'
+        }
+
+        It 'does not close when the live re-check fails' {
+            $script:Mailboxes = @(New-Mailbox 'amber@contoso.com' 91)
+            $script:LiveStats['amber@contoso.com'] = [pscustomobject]@{ TotalItemSize = [long](91GB) }
+            $null = Invoke-Alert
+            Set-TrackedTicket
+
+            $script:Mailboxes = @(New-Mailbox 'amber@contoso.com' 40)
+            $script:ExoThrows = $true
+            Invoke-Alert | Should -BeNullOrEmpty
+            $script:Closed | Should -HaveCount 0
+            ($script:Logged -join ' ') | Should -BeLike '*stays open this run*'
+        }
+
+        It 'does not close when the report is below but the live figure is still over' {
+            $script:Mailboxes = @(New-Mailbox 'amber@contoso.com' 91)
+            $script:LiveStats['amber@contoso.com'] = [pscustomobject]@{ TotalItemSize = [long](91GB) }
+            $null = Invoke-Alert
+            Set-TrackedTicket
+
+            $script:Mailboxes = @(New-Mailbox 'amber@contoso.com' 80)
+            Invoke-Alert | Should -BeNullOrEmpty
+            $script:Closed | Should -HaveCount 0
+        }
+
+        It 'closes nothing when there is no tracked ticket' {
+            $script:Mailboxes = @(New-Mailbox 'amber@contoso.com' 91)
+            $null = Invoke-Alert
+            $script:Mailboxes = @(New-Mailbox 'amber@contoso.com' 40)
+            Invoke-Alert | Should -BeNullOrEmpty
+            $script:Closed | Should -HaveCount 0
+        }
     }
 
     Context 'live confirmation' {

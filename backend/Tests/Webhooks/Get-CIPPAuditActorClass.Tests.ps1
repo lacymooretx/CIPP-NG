@@ -72,3 +72,30 @@ Describe 'Get-CIPPAuditActorClass' {
         (Get-CIPPAuditActorClass -Record $Rec -MspTenantIds @($script:Msp) -PartnerUserLookup @{}).Class | Should -Be 'OtherPartner'
     }
 }
+
+Describe 'Get-CIPPAuditActorClass - service principal allowlist (Vikunja MSP-3)' {
+    It 'classes an allowlisted service principal object id as AllowedApp, not MSP' {
+        $R = Get-CIPPAuditActorClass -Record (New-Rec 'ServicePrincipal_6F1C2A4E-1b0e-4f6e-9a55-0d6a3f1e2b7c' -UserType 5) -MspTenantIds @($script:Msp) -AllowedAppIds @('6f1c2a4e-1b0e-4f6e-9a55-0d6a3f1e2b7c')
+        $R.Class | Should -Be 'AllowedApp'
+        $R.IsMsp | Should -BeFalse
+    }
+
+    It 'matches an allowlisted app id on the record or the mapped service principal' {
+        $AppId = '01fc33a7-78ba-4d2f-a4b7-768e336e890e'
+        (Get-CIPPAuditActorClass -Record (New-Rec 'ServicePrincipal_x' -UserType 5 -Extra @{ AppId = $AppId }) -AllowedAppIds @($AppId)).Class | Should -Be 'AllowedApp'
+        $Mapped = [pscustomobject]@{ appId = $AppId; id = 'sp-object'; displayName = 'MS-PIM' }
+        (Get-CIPPAuditActorClass -Record (New-Rec 'ServicePrincipal_x' -UserType 5) -MappedUserId $Mapped -AllowedAppIds @($AppId)).Class | Should -Be 'AllowedApp'
+    }
+
+    It 'leaves other service principals as App' {
+        (Get-CIPPAuditActorClass -Record (New-Rec 'ServicePrincipal_6f1c2a4e-1b0e-4f6e-9a55-0d6a3f1e2b7c' -UserType 5) -AllowedAppIds @('00000000-0000-0000-0000-000000000001')).Class | Should -Be 'App'
+    }
+
+    It 'never lets the allowlist turn a tenant user or a partner admin into AllowedApp' {
+        (Get-CIPPAuditActorClass -Record (New-Rec 'user@contoso.com' -UserType 0) -AllowedAppIds @('user@contoso.com')).Class | Should -Be 'Tenant'
+    }
+
+    It 'still classes the CIPP app as CIPP when it is also on the allowlist' {
+        (Get-CIPPAuditActorClass -Record (New-Rec 'ServicePrincipal_x' -UserType 5 -Extra @{ AppId = $script:CippApp }) -CippAppId $script:CippApp -AllowedAppIds @($script:CippApp)).Class | Should -Be 'CIPP'
+    }
+}

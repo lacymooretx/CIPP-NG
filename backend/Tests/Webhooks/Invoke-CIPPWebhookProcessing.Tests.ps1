@@ -361,5 +361,35 @@ Describe 'Invoke-CippWebhookProcessing' {
 
             Should -Invoke Send-CIPPAlert -Times 1 -Exactly -ParameterFilter { $ConnectWiseNoteTicketId -eq 60047 -and -not $ConnectWiseTicketWindow }
         }
+
+        It 'opens no PSA ticket when the actor is an allowlisted application (MSP-3)' {
+            Mock -CommandName Get-CIPPAuditTicketReference -MockWith { $null }
+            $script:PsaData | Add-Member -NotePropertyName Operation -NotePropertyValue 'Add member to role.' -Force
+            $script:PsaData | Add-Member -NotePropertyName CIPPActorClass -NotePropertyValue 'AllowedApp' -Force
+
+            Invoke-CippWebhookProcessing -TenantFilter 'contoso.com' -Data $script:PsaData -CIPPURL 'https://cipp.invalid'
+
+            Should -Invoke Send-CIPPAlert -Times 0 -Exactly -ParameterFilter { $Type -eq 'psa' }
+        }
+
+        It 'still emails an allowlisted application change when the rule asks for email' {
+            Mock -CommandName Get-CIPPAuditTicketReference -MockWith { $null }
+            $script:PsaData.CIPPAction = (ConvertTo-Json -Compress -InputObject @(@{ label = 'PSA'; value = 'generatePSA' }, @{ label = 'Mail'; value = 'generatemail' }))
+            $script:PsaData | Add-Member -NotePropertyName CIPPActorClass -NotePropertyValue 'AllowedApp' -Force
+
+            Invoke-CippWebhookProcessing -TenantFilter 'contoso.com' -Data $script:PsaData -CIPPURL 'https://cipp.invalid'
+
+            Should -Invoke Send-CIPPAlert -Times 1 -Exactly -ParameterFilter { $Type -eq 'email' }
+            Should -Invoke Send-CIPPAlert -Times 0 -Exactly -ParameterFilter { $Type -eq 'psa' }
+        }
+
+        It 'still tickets an ordinary app actor' {
+            Mock -CommandName Get-CIPPAuditTicketReference -MockWith { $null }
+            $script:PsaData | Add-Member -NotePropertyName CIPPActorClass -NotePropertyValue 'App' -Force
+
+            Invoke-CippWebhookProcessing -TenantFilter 'contoso.com' -Data $script:PsaData -CIPPURL 'https://cipp.invalid'
+
+            Should -Invoke Send-CIPPAlert -Times 1 -Exactly -ParameterFilter { $Type -eq 'psa' }
+        }
     }
 }
