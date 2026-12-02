@@ -4,7 +4,7 @@
   "entries": [
     {
       "id": "storage-ticket-closes-on-clear",
-      "date": "2026-11-30",
+      "date": "2026-12-01",
       "title": "Storage quota tickets close themselves when the mailbox is cleaned up",
       "area": "Alerts",
       "summary": "The storage quota alert now keeps one ConnectWise ticket per client. A later warning for the same client is added to it as a note, and once every mailbox it alerted on is back under the threshold (checked live in Exchange), CIPP adds a note with the current figures and closes the ticket with the board's no-email closed status.",
