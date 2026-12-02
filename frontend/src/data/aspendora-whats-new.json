@@ -3,6 +3,14 @@
   "areas": ["Identity", "Email", "Endpoint", "Teams & SharePoint", "Tenant", "Security", "Alerts", "Integrations", "Platform"],
   "entries": [
     {
+      "id": "connection-filter-approved-exceptions",
+      "date": "2026-12-02",
+      "title": "Approved IP allow list entries no longer fail the check",
+      "area": "Security",
+      "summary": "CIS 2.1.12 and ORCA114 now read the connection filter IP allow list. They pass when every entry is approved in the 'Add entries to the connection filter IP allow list' standard and fail, naming the entry, when one is not. Approve an entry without pushing it to tenants in the standard's 'Other approved entries' field.",
+      "ref": "CW 61813"
+    },
+    {
       "id": "connection-filter-allow-list-standard",
       "date": "2026-12-02",
       "title": "Standard to keep mail relay IPs on the connection filter allow list",

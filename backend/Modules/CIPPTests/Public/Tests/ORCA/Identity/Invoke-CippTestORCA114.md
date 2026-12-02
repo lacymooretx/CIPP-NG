@@ -1,5 +1,7 @@
 Anti-spam policies should not have IP addresses configured in the allow list. IP-based allow lists can be exploited by attackers who use compromised or shared infrastructure, and they bypass important security controls. Instead of using IP allow lists, implement proper email authentication (SPF, DKIM, DMARC) and use sender-based allow lists only when absolutely necessary.
 
+Entries approved in the **Add entries to the connection filter IP allow list** standard count as accepted exceptions. The test fails only when the list holds an entry that is not approved. Remove that entry, or approve it in the standard.
+
 **Remediation action**
 
 - [Configure anti-spam policies in EOP](https://learn.microsoft.com/microsoft-365/security/office-365-security/anti-spam-policies-configure)

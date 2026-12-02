@@ -7,8 +7,8 @@ function Invoke-CIPPStandardConnectionFilterIPAllowListAdd {
     .SYNOPSIS
         (Label) Add entries to the connection filter IP allow list
     .DESCRIPTION
-        (Helptext) Adds IP addresses or CIDR ranges to the connection filter IP allow list and keeps every existing entry. Mail from these addresses skips spam filtering. Do not combine with 'Ensure connection filter IP allow list is empty'.
-        (DocsDescription) Adds the listed IPv4 addresses or CIDR ranges (/24 to /32) to the IP allow list of the Default hosted connection filter policy. Only missing entries are added; existing entries are never removed. Mail from listed addresses skips spam filtering but is still scanned for malware and high confidence phishing. CIS recommends an empty list, so only add senders the organization accepts that exposure for. Do not combine with the 'Ensure connection filter IP allow list is empty' standard, which clears the list.
+        (Helptext) Adds IP addresses or CIDR ranges to the connection filter IP allow list and keeps every existing entry. Approved entries are accepted exceptions for CIS 2.1.12 and ORCA114; any other entry is reported. Mail from these addresses skips spam filtering. Do not combine with 'Ensure connection filter IP allow list is empty'.
+        (DocsDescription) Adds the listed IPv4 addresses or CIDR ranges (/24 to /32) to the IP allow list of the Default hosted connection filter policy. Only missing entries are added; existing entries are never removed. Approved entries are accepted exceptions for CIS 2.1.12 and ORCA114; any other entry is reported. Mail from listed addresses skips spam filtering but is still scanned for malware and high confidence phishing. CIS recommends an empty list, so only add senders the organization accepts that exposure for. Do not combine with the 'Ensure connection filter IP allow list is empty' standard, which clears the list.
     .NOTES
         CAT
             Defender Standards
@@ -17,6 +17,7 @@ function Invoke-CIPPStandardConnectionFilterIPAllowListAdd {
             Keeps approved mail relay addresses on the Exchange Online connection filter allow list so their mail is not treated as spam. Existing allow list entries are preserved. Mail from these addresses bypasses spam filtering, so the list should stay limited to senders the organization relies on.
         ADDEDCOMPONENT
             {"type":"autoComplete","multiple":true,"creatable":true,"required":true,"label":"IPv4 addresses or CIDR ranges to add (/24 to /32)","name":"standards.ConnectionFilterIPAllowListAdd.IPAllowListAdd"}
+            {"type":"autoComplete","multiple":true,"creatable":true,"required":false,"label":"Other approved entries (not added, but accepted when found)","name":"standards.ConnectionFilterIPAllowListAdd.ApprovedEntries"}
         IMPACT
             Medium Impact
         ADDEDDATE
@@ -105,8 +106,9 @@ function Invoke-CIPPStandardConnectionFilterIPAllowListAdd {
     }
 
     if ($Settings.report -eq $true) {
-        $CurrentValue = [PSCustomObject]@{ MissingEntries = ($Missing -join ', ') }
-        $ExpectedValue = [PSCustomObject]@{ MissingEntries = '' }
+        $Review = Get-CIPPConnectionFilterAllowListReview -TenantFilter $Tenant -Entries $CurrentState.IPAllowList -Settings $Settings
+        $CurrentValue = [PSCustomObject]@{ MissingEntries = ($Missing -join ', '); UnexpectedEntries = ($Review.Unexpected -join ', ') }
+        $ExpectedValue = [PSCustomObject]@{ MissingEntries = ''; UnexpectedEntries = '' }
         Set-CIPPStandardsCompareField -FieldName 'standards.ConnectionFilterIPAllowListAdd' -CurrentValue $CurrentValue -ExpectedValue $ExpectedValue -TenantFilter $Tenant
     }
 }

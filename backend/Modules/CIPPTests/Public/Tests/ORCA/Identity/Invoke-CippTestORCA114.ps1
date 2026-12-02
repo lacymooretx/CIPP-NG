@@ -5,48 +5,37 @@ function Invoke-CippTestORCA114 {
     #>
     param($Tenant)
 
-    try {
-        $Policies = Get-CIPPTestData -TenantFilter $Tenant -Type 'ExoHostedContentFilterPolicy'
+    $Common = @{ TenantFilter = $Tenant; TestId = 'ORCA114'; TestType = 'Identity'; Risk = 'High'; Name = 'No IP Allow Lists have been configured'; UserImpact = 'High'; ImplementationEffort = 'Low'; Category = 'Anti-Spam' }
 
-        if (-not $Policies) {
-            Add-CippTestResult -TenantFilter $Tenant -TestId 'ORCA114' -TestType 'Identity' -Status 'Skipped' -ResultMarkdown 'No data found in database. This may be due to missing required licenses or data collection not yet completed.' -Risk 'High' -Name 'No IP Allow Lists have been configured' -UserImpact 'High' -ImplementationEffort 'Low' -Category 'Anti-Spam'
+    try {
+        $Policies = @(Get-CIPPTestData -TenantFilter $Tenant -Type 'ExoHostedConnectionFilterPolicy').Where({ $null -ne $_ })
+
+        if ($Policies.Count -eq 0) {
+            Add-CippTestResult @Common -Status 'Skipped' -ResultMarkdown 'ExoHostedConnectionFilterPolicy cache not found. Please refresh the cache for this tenant.'
             return
         }
 
-$FailedPolicies = [System.Collections.Generic.List[object]]::new()
-        $PassedPolicies = [System.Collections.Generic.List[object]]::new()
+        # Entries approved in the ConnectionFilterIPAllowListAdd standard are accepted exceptions; anything else fails.
+        $Review = Get-CIPPConnectionFilterAllowListReview -TenantFilter $Tenant -Entries @($Policies.IPAllowList)
 
-        foreach ($Policy in $Policies) {
-            $HasIPAllowList = ($Policy.IPAllowList -and $Policy.IPAllowList.Count -gt 0)
-
-            if (-not $HasIPAllowList) {
-                $PassedPolicies.Add($Policy) | Out-Null
-            } else {
-                $FailedPolicies.Add($Policy) | Out-Null
-            }
-        }
-
-        if ($FailedPolicies.Count -eq 0) {
-            $Status = 'Passed'
-            $Result = [System.Text.StringBuilder]::new("No anti-spam policies have IP allow lists configured.`n`n")
-            $null = $Result.Append("**Compliant Policies:** $($PassedPolicies.Count)")
-        } else {
+        if ($Review.Unexpected.Count -gt 0) {
             $Status = 'Failed'
-            $Result = [System.Text.StringBuilder]::new("$($FailedPolicies.Count) anti-spam policies have IP allow lists configured.`n`n")
-            $null = $Result.Append("**Non-Compliant Policies:** $($FailedPolicies.Count)`n`n")
-            $null = $Result.Append("| Policy Name | IP Allow List Count |`n")
-            $null = $Result.Append("|------------|-------------------|`n")
-            foreach ($Policy in $FailedPolicies) {
-                $IPCount = if ($Policy.IPAllowList) { $Policy.IPAllowList.Count } else { 0 }
-                $null = $Result.Append("| $($Policy.Identity) | $IPCount |`n")
-            }
+            $Result = "$($Review.Unexpected.Count) connection filter IP allow list entries are not approved:`n`n- $($Review.Unexpected -join "`n- ")`n`nRemove each one, or approve it in the 'Add entries to the connection filter IP allow list' standard."
+        } elseif ($Review.Approved.Count -gt 0) {
+            $Status = 'Passed'
+            $Result = 'Passed with approved exceptions: every connection filter IP allow list entry is approved.'
+        } else {
+            $Status = 'Passed'
+            $Result = 'The connection filter IP allow list is empty.'
+        }
+        if ($Review.Approved.Count -gt 0) {
+            $Result += "`n`n**Approved exceptions ($($Review.Approved.Count)):** $($Review.Approved -join ', ')"
         }
 
-        Add-CippTestResult -TenantFilter $Tenant -TestId 'ORCA114' -TestType 'Identity' -Status $Status -ResultMarkdown $Result -Risk 'High' -Name 'No IP Allow Lists have been configured' -UserImpact 'High' -ImplementationEffort 'Low' -Category 'Anti-Spam'
-
+        Add-CippTestResult @Common -Status $Status -ResultMarkdown $Result
     } catch {
         $ErrorMessage = Get-CippException -Exception $_
         Write-LogMessage -API 'Tests' -tenant $Tenant -message "Failed to run test: $($ErrorMessage.NormalizedError)" -sev Error -LogData $ErrorMessage
-        Add-CippTestResult -TenantFilter $Tenant -TestId 'ORCA114' -TestType 'Identity' -Status 'Failed' -ResultMarkdown "Test failed: $($ErrorMessage.NormalizedError)" -Risk 'High' -Name 'No IP Allow Lists have been configured' -UserImpact 'High' -ImplementationEffort 'Low' -Category 'Anti-Spam'
+        Add-CippTestResult @Common -Status 'Failed' -ResultMarkdown "Test failed: $($ErrorMessage.NormalizedError)"
     }
 }

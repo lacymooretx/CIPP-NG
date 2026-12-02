@@ -9,6 +9,7 @@ BeforeAll {
     function Write-StandardsAlert { param($message, $object, $tenant, $standardName, $standardId) }
     function Set-CIPPStandardsCompareField { param($FieldName, $CurrentValue, $ExpectedValue, $TenantFilter) }
     function Get-CippException { param($Exception) @{ NormalizedError = "$Exception" } }
+    . (Join-Path $RepoRoot 'Modules/CIPPCore/Public/Standards/Get-CIPPConnectionFilterAllowListReview.ps1')
     . (Join-Path $RepoRoot 'Modules/CIPPStandards/Public/Standards/Invoke-CIPPStandardConnectionFilterIPAllowListAdd.ps1')
 }
 
@@ -41,6 +42,17 @@ Describe 'Invoke-CIPPStandardConnectionFilterIPAllowListAdd' {
     It 'writes nothing when every entry is present' {
         Invoke-CIPPStandardConnectionFilterIPAllowListAdd -Tenant 'contoso.com' -Settings @{ remediate = $true; IPAllowListAdd = @('198.51.100.7/32') }
         $script:Set | Should -BeNullOrEmpty
+    }
+
+    It 'reports entries that are neither added nor approved' {
+        Invoke-CIPPStandardConnectionFilterIPAllowListAdd -Tenant 'contoso.com' -Settings @{ report = $true; IPAllowListAdd = @('198.51.100.7'); ApprovedEntries = @() }
+        Should -Invoke Set-CIPPStandardsCompareField -Times 1 -Exactly -ParameterFilter { $CurrentValue.UnexpectedEntries -eq '203.0.113.9/32' -and $ExpectedValue.UnexpectedEntries -eq '' }
+    }
+
+    It 'accepts approved entries without adding them' {
+        Invoke-CIPPStandardConnectionFilterIPAllowListAdd -Tenant 'contoso.com' -Settings @{ remediate = $true; report = $true; IPAllowListAdd = @('198.51.100.7'); ApprovedEntries = @([PSCustomObject]@{ label = 'x'; value = '203.0.113.9' }, '192.0.2.50') }
+        $script:Set | Should -BeNullOrEmpty
+        Should -Invoke Set-CIPPStandardsCompareField -Times 1 -Exactly -ParameterFilter { $CurrentValue.UnexpectedEntries -eq '' }
     }
 
     It 'writes nothing in report mode and reports the missing entries' {
