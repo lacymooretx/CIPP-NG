@@ -3,6 +3,14 @@
   "areas": ["Identity", "Email", "Endpoint", "Teams & SharePoint", "Tenant", "Security", "Alerts", "Integrations", "Platform"],
   "entries": [
     {
+      "id": "connection-filter-allow-list-standard",
+      "date": "2026-12-02",
+      "title": "Standard to keep mail relay IPs on the connection filter allow list",
+      "area": "Email",
+      "summary": "A new Defender standard adds chosen IP addresses to a tenant's connection filter allow list and keeps whatever is already there. Applied to all tenants, it also covers tenants onboarded later. Mail from those addresses skips Microsoft spam filtering, so keep the list short.",
+      "ref": "CW 61813"
+    },
+    {
       "id": "storage-ticket-closes-on-clear",
       "date": "2026-12-01",
       "title": "Storage quota tickets close themselves when the mailbox is cleaned up",
