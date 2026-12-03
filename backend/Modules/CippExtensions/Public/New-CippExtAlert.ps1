@@ -194,9 +194,9 @@ function New-CippExtAlert {
                 if ($Configuration.ConnectWise.enabled) {
                     $MappingFile = Get-CIPPAzDataTableEntity @MappingTable -Filter "PartitionKey eq 'ConnectWiseMapping'"
                     $TenantId = (Get-Tenants | Where-Object defaultDomainName -EQ $Alert.TenantId).customerId
-                    Write-Host "TenantId: $TenantId"
+                    Write-Information "TenantId: $TenantId"
                     $MappedId = ($MappingFile | Where-Object { $_.RowKey -eq $TenantId }).IntegrationId
-                    Write-Host "MappedId: $MappedId"
+                    Write-Information "MappedId: $MappedId"
                     if ($MappedId) {
                         # Our own change naming its ticket (Get-CIPPAuditTicketReference) becomes an internal note
                         # there. These are security alerts, so anything short of a posted note opens a ticket:

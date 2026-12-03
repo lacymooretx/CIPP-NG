@@ -33,5 +33,10 @@
     "label": "Welcome Packet",
     "path": "/identity/administration/users/user/welcome-packet",
     "icon": "Description"
+  },
+  {
+    "label": "Intune Assignments",
+    "path": "/identity/administration/users/user/intune-assignments",
+    "icon": "Assignment"
   }
 ]

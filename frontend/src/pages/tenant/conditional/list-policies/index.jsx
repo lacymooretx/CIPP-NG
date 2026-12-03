@@ -11,6 +11,7 @@ import { CippCAPreflightDrawer } from "../../../../components/CippComponents/Cip
 import { CippCAPlansWarning } from "../../../../components/CippComponents/CippCAPlansWarning";
 import { PermissionButton } from "../../../../utils/permissions";
 import { useSettings } from "../../../../hooks/use-settings.js";
+import { TEMPLATE_CAPTURE_FIELDS } from "../../../../components/CippComponents/CippIntunePolicyActions";
 
 // Page Component
 const Page = () => {
@@ -79,6 +80,7 @@ const Page = () => {
       },
       hideBulk: true,
       confirmText: `Are you sure you want to create a template based on "[displayName]"?`,
+      fields: TEMPLATE_CAPTURE_FIELDS,
       icon: <CippIcons.Book />,
       color: "info",
     },

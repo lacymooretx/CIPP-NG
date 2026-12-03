@@ -18,6 +18,8 @@ BeforeAll {
     function Get-CIPPTextReplacement { param($TenantFilter, $Text, [switch]$EscapeForJson) return $Text }
     function Get-CippUserAgent { 'CIPP-Test' }
     function Get-NormalizedError { param($Message) $Message }
+    # Upstream 11.5.0: New-GraphPOSTRequest refuses non-Microsoft hosts first. Load the real check.
+    . (Join-Path $RepoRoot 'Modules/CIPPCore/Public/GraphHelper/Assert-CIPPMicrosoftHost.ps1')
 
     function Invoke-CIPPRestMethod {
         param($Uri, $Method, $Body, $Headers, $ContentType, [switch]$SkipHttpErrorCheck, $ResponseHeadersVariable)

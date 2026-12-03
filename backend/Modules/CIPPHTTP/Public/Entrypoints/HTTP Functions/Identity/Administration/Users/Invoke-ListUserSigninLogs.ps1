@@ -9,7 +9,7 @@ Function Invoke-ListUserSigninLogs {
     #>
     [CmdletBinding()]
     param($Request, $TriggerMetadata)
-    $top = $Request.Query.top ? $Request.Query.top : 50
+    $top = [Math]::Min([Math]::Max(($Request.Query.top -as [int]) ?? 50, 1), 1000)
 
 
     # Interact with query parameters or the body of the request.
@@ -24,7 +24,8 @@ Function Invoke-ListUserSigninLogs {
             [string](New-GraphGetRequest -uri "https://graph.microsoft.com/v1.0/users/$([uri]::EscapeDataString($ResolvedId))?`$select=id" -tenantid $TenantFilter -noPagination $true).id
         } catch { '' }
     }
-    $URI = "https://graph.microsoft.com/beta/auditLogs/signIns?`$filter=(userId eq '$($ResolvedId.Replace("'", "''"))')&`$top=$top"
+    $SafeUserId = [uri]::EscapeDataString((ConvertTo-CIPPODataFilterValue -Value $ResolvedId))
+    $URI = "https://graph.microsoft.com/beta/auditLogs/signIns?`$filter=(userId eq '$SafeUserId')&`$top=$top"
 
     try {
         $Result = New-GraphGetRequest -uri $URI -tenantid $TenantFilter -noPagination $true -verbose

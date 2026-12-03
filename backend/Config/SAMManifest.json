@@ -248,6 +248,14 @@
           "type": "Role"
         },
         {
+          "id": "243cded2-bd16-4fd6-a953-ff8177894c3d",
+          "type": "Role"
+        },
+        {
+          "id": "a96d855f-016b-47d7-b51c-1218a98d791c",
+          "type": "Role"
+        },
+        {
           "id": "19b94e34-907c-4f43-bde9-38b1909ed408",
           "type": "Role"
         },
@@ -405,6 +413,10 @@
         },
         {
           "id": "34d3bd24-f6a6-468c-b67c-0c365c1d6410",
+          "type": "Scope"
+        },
+        {
+          "id": "f37235e8-90a0-4189-93e2-e55b53867ccd",
           "type": "Scope"
         },
         {
@@ -652,6 +664,10 @@
           "type": "Role"
         },
         {
+          "id": "edb419d6-7edc-42a3-9345-509bfdf5d87c",
+          "type": "Role"
+        },
+        {
           "id": "31e08e0a-d3f7-4ca2-ac39-7343fb83e8ad",
           "type": "Role"
         },
@@ -795,12 +811,24 @@
           "type": "Role"
         },
         {
-          "id": "63a677ce-818c-4409-9d12-5c6d2e2a6bfe",
-          "type": "Scope"
+          "id": "ea8291d3-4b9a-44b5-bc3a-6cea3026dc79",
+          "type": "Role"
+        },
+        {
+          "id": "7e4e1300-e1b9-4102-88ba-f0cb6e6d5974",
+          "type": "Role"
+        },
+        {
+          "id": "a86d9824-b2b6-45f8-b042-16bc4922ed4e",
+          "type": "Role"
         },
         {
           "id": "fc511a58-3adf-4d71-af24-00f13e35e479",
           "type": "Role"
+        },
+        {
+          "id": "63a677ce-818c-4409-9d12-5c6d2e2a6bfe",
+          "type": "Scope"
         }
       ]
     },

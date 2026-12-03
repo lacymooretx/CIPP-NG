@@ -33,7 +33,7 @@ function Get-Pax8Mapping {
         } else {
             $_.Exception.Message
         }
-        Write-LogMessage -Message "Could not get Pax8 Companies, error: $Message" -Level Error -tenant 'CIPP' -API 'Pax8Mapping'
+        Write-LogMessage -Message "Could not get Pax8 Companies, error: $Message" -sev Error -tenant 'CIPP' -API 'Pax8Mapping'
         $Pax8Companies = @([PSCustomObject]@{ name = "Could not get Pax8 Companies, error: $Message"; value = '-1' })
     }
 

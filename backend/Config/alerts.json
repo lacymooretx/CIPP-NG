@@ -28,7 +28,11 @@
   {
     "name": "NewMFADevice",
     "label": "Alert when users register new MFA devices",
-    "recommendedRunInterval": "1h"
+    "recommendedRunInterval": "1h",
+    "requiresInput": true,
+    "inputType": "textField",
+    "inputLabel": "Only alert for UPNs matching (comma separated, wildcards and %variables% supported, e.g. breakglass@*). Leave empty for all users",
+    "inputName": "InputValue"
   },
   {
     "name": "LicenseAssignmentErrors",
@@ -204,8 +208,14 @@
         "creatable": false,
         "multiple": true,
         "options": [
-          { "label": "User mailboxes", "value": "User" },
-          { "label": "Shared mailboxes", "value": "Shared" }
+          {
+            "label": "User mailboxes",
+            "value": "User"
+          },
+          {
+            "label": "Shared mailboxes",
+            "value": "Shared"
+          }
         ]
       }
     ],
@@ -397,11 +407,26 @@
         "creatable": false,
         "multiple": true,
         "options": [
-          { "label": "All Severities", "value": "All" },
-          { "label": "High", "value": "high" },
-          { "label": "Medium", "value": "medium" },
-          { "label": "Low", "value": "low" },
-          { "label": "Informational", "value": "informational" }
+          {
+            "label": "All Severities",
+            "value": "All"
+          },
+          {
+            "label": "High",
+            "value": "high"
+          },
+          {
+            "label": "Medium",
+            "value": "medium"
+          },
+          {
+            "label": "Low",
+            "value": "low"
+          },
+          {
+            "label": "Informational",
+            "value": "informational"
+          }
         ]
       }
     ]
@@ -420,11 +445,26 @@
         "creatable": false,
         "multiple": true,
         "options": [
-          { "label": "All Severities", "value": "All" },
-          { "label": "High", "value": "high" },
-          { "label": "Medium", "value": "medium" },
-          { "label": "Low", "value": "low" },
-          { "label": "Informational", "value": "informational" }
+          {
+            "label": "All Severities",
+            "value": "All"
+          },
+          {
+            "label": "High",
+            "value": "high"
+          },
+          {
+            "label": "Medium",
+            "value": "medium"
+          },
+          {
+            "label": "Low",
+            "value": "low"
+          },
+          {
+            "label": "Informational",
+            "value": "informational"
+          }
         ]
       }
     ]
@@ -670,6 +710,16 @@
     "inputType": "number",
     "inputLabel": "Days until expiry to alert (default: 30)",
     "inputName": "DaysUntilExpiry"
+  },
+  {
+    "name": "DepSyncStatus",
+    "label": "Alert if a DEP token sync fails or has not succeeded in the last X hours",
+    "recommendedRunInterval": "1d",
+    "minimumRunInterval": "4h",
+    "requiresInput": true,
+    "inputType": "number",
+    "inputLabel": "Hours since last successful sync (default: 24)",
+    "inputName": "DepSyncStatusHours"
   },
   {
     "name": "IntuneApprovalRequests",
@@ -994,6 +1044,13 @@
     "description": "Alerts when a user, group or service principal gains a permanent active admin role assignment (no end date) that is not in the approved list. On Entra ID P2 tenants time-bound and PIM-activated assignments are ignored; elsewhere every assignment counts as permanent. The first run only records the current state."
   },
   {
+    "name": "ManagedBaselineRecommendations",
+    "label": "Alert on new managed baseline recommendations",
+    "recommendedRunInterval": "1d",
+    "minimumRunInterval": "1d",
+    "description": "Alerts when a recommendations scan finds a new recommendation for the tenant. Needs the CyberDrain Managed Baselines integration and a first scan from the Managed tab under Baselines. The first run reports every recommendation that is open."
+  },
+  {
     "name": "PrinterDeployFailure",
     "label": "Alert on printers failing to install on devices",
     "recommendedRunInterval": "1d",
@@ -1295,10 +1352,22 @@
         "creatable": false,
         "multiple": false,
         "options": [
-          { "label": "Critical", "value": "Critical" },
-          { "label": "High", "value": "High" },
-          { "label": "Medium", "value": "Medium" },
-          { "label": "Low", "value": "Low" }
+          {
+            "label": "Critical",
+            "value": "Critical"
+          },
+          {
+            "label": "High",
+            "value": "High"
+          },
+          {
+            "label": "Medium",
+            "value": "Medium"
+          },
+          {
+            "label": "Low",
+            "value": "Low"
+          }
         ]
       },
       {
@@ -1329,10 +1398,22 @@
         "creatable": false,
         "multiple": true,
         "options": [
-          { "label": "Privilege escalation", "value": "PrivilegeEscalation" },
-          { "label": "Data access", "value": "DataAccess" },
-          { "label": "Integrity", "value": "Integrity" },
-          { "label": "Availability", "value": "Availability" }
+          {
+            "label": "Privilege escalation",
+            "value": "PrivilegeEscalation"
+          },
+          {
+            "label": "Data access",
+            "value": "DataAccess"
+          },
+          {
+            "label": "Integrity",
+            "value": "Integrity"
+          },
+          {
+            "label": "Availability",
+            "value": "Availability"
+          }
         ]
       },
       {

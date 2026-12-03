@@ -12,7 +12,7 @@ BeforeAll {
         if ($script:GraphThrows) { throw 'Forbidden' }
         $script:Skus
     }
-    function Get-CIPPCSPProvider { param($TenantFilter) $script:Provider }
+    function Get-CIPPTenantCSPProvider { param($TenantFilter) $script:Provider }
     function Get-Pax8Subscriptions { param($TenantFilter) if ($script:Pax8Throws) { throw 'Pax8 down' } $script:Pax8 }
     function Get-SherwebCurrentSubscription { param($TenantFilter) @() }
     function Sku { param($Id, $Part, $Enabled, $Consumed = 0, $Plans = @()) [pscustomobject]@{ skuId = $Id; skuPartNumber = $Part; prepaidUnits = [pscustomobject]@{ enabled = $Enabled; warning = 0; suspended = 0 }; consumedUnits = $Consumed; capabilityStatus = 'Enabled'; servicePlans = @($Plans | ForEach-Object { [pscustomobject]@{ servicePlanName = $_ } }) } }

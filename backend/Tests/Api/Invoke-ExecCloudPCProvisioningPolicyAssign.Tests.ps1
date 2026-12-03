@@ -99,7 +99,7 @@ Describe 'ExecCloudPCProvisioningPolicyAssign' {
 
         $Posted = Get-PostedGroupIds
         $Posted | Should -Be @('group-c')
-        ($script:Logs | Where-Object { $_.Sev -eq 'Warn' -and $_.Message -match 'removing 2 existing assignment' }) | Should -Not -BeNullOrEmpty
+        ($script:Logs | Where-Object { $_.Sev -eq 'Warning' -and $_.Message -match 'removing 2 existing assignment' }) | Should -Not -BeNullOrEmpty
     }
 
     It 'refuses Replace with no groups - that would unassign the policy from everything' {

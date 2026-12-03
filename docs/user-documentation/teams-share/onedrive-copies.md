@@ -1,23 +1,39 @@
+---
+description: Copy a departed user's OneDrive to other users or a document library, and follow each copy's progress.
+---
+
 # OneDrive Copies
 
-This page tracks OneDrive copies and moves started from a user's page with **Copy or move OneDrive files to another user**. The copy runs inside SharePoint as server-side copy jobs, so version history and metadata come along. The copied files show the copy time as their modified date.
+This page lists every OneDrive copy started in the selected tenant, with who started it, where it is going and how far it has got. Use **Copy OneDrive** to start a new one: the departed user's OneDrive is copied into a folder named after them in each selected user's OneDrive, a document library, or both. Files already at the destination are kept.
+
+{% hint style="info" %}
+CIPP does not copy the files itself. It starts SharePoint copy jobs, the same ones SharePoint's own **Copy to** uses, and reports what SharePoint returns. How long a copy takes, and any file SharePoint fails to copy, are outside CIPP's control. Shortcuts to other people's files are not copied.
+{% endhint %}
 
 ## Starting a copy
 
-* **Copy into the OneDrive of**: the receiving user. Their OneDrive must already exist, so they need to have opened OneDrive at least once.
-* **Put the files in**: a new folder "From <name> (date)", or the root of their OneDrive.
-* **Copy or move**: Move removes each item from the source after it is copied.
-* **If a file or folder with the same name already exists**: keep both (rename the new one), skip it, or replace it.
+| Field                        | Description                                                                                                                      |
+| ---------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| User whose OneDrive is copied | The departed user. Only accounts that are blocked from signing in are listed, so block the account first.                        |
+| Copy to users                | One or more users who each receive a copy in their own OneDrive.                                                                 |
+| Copy to a document library   | A SharePoint site, a document library on it, and an optional folder to copy into. Can be used instead of, or as well as, users. |
+| Include version history      | Copies earlier versions of each file as well as the current one.                                                                 |
 
-A check runs first. It stops when the destination is out of space, when the source has more than 1,000 items at its root, or when the destination OneDrive does not exist yet.
+Each user you copy to needs a OneDrive licence, a OneDrive that has already been set up, and enough free space. Remove the departed user's licences only once the copy shows **Completed**.
 
 ## Table Details
 
-| Column             | Description                                           |
-| ------------------ | ----------------------------------------------------- |
-| Operation          | Copy or Move.                                         |
-| Source / Destination User | The two OneDrive owners.                       |
-| Destination Folder | The new folder, or the OneDrive root.                 |
-| Status             | Progress of the SharePoint copy jobs.                 |
-| Files Created      | Files written so far.                                 |
-| Errors / Message   | Copy job errors, if any.                              |
+| Column            | Description                                                                 |
+| ----------------- | --------------------------------------------------------------------------- |
+| Started Utc       | When the copy was started.                                                  |
+| Leaver            | The user whose OneDrive is being copied.                                    |
+| Destinations      | Where the copy is going.                                                    |
+| State             | Queued, In Progress, Completed or Failed. Completed and Failed are final.   |
+| Started By        | The CIPP user who started the copy.                                         |
+| Source File Count | The number of files in the OneDrive when the copy started.                  |
+| Source Bytes      | The size of the OneDrive when the copy started.                             |
+| Last Checked Utc  | When CIPP last asked SharePoint for the copy's progress.                    |
+
+Select a copy to see its progress for each destination, with the files and data copied so far and any errors SharePoint reported. CIPP checks SharePoint for a copy's progress at most every 30 minutes.
+
+{% include "../../../.gitbook/includes/feature-request.md" %}

@@ -41,7 +41,7 @@ function Get-ITGlueMapping {
             $_.Exception.message
         }
 
-        Write-LogMessage -Message "Could not get IT Glue Organizations, error: $Message" -Level Error -tenant 'CIPP' -API 'ITGlueMapping'
+        Write-LogMessage -Message "Could not get IT Glue Organizations, error: $Message" -sev Error -tenant 'CIPP' -API 'ITGlueMapping'
         $ITGlueOrganizations = @([PSCustomObject]@{ name = "Could not get IT Glue Organizations, error: $Message"; value = '-1' })
     }
 

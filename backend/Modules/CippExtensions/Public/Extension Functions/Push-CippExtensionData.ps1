@@ -10,18 +10,18 @@ function Push-CippExtensionData {
     switch ($Extension) {
         'Hudu' {
             if ($Config.Hudu.Enabled) {
-                Write-Host 'Perfoming Hudu Extension Sync...'
-                Invoke-HuduExtensionSync -Configuration $Config -TenantFilter $TenantFilter
+                Write-Information 'Perfoming Hudu Extension Sync...'
+                Invoke-HuduExtensionSync -TenantFilter $TenantFilter
             }
         }
         'ITGlue' {
             if ($Config.ITGlue.Enabled) {
-                Write-Host 'Performing IT Glue Extension Sync...'
+                Write-Information 'Performing IT Glue Extension Sync...'
                 Invoke-ITGlueExtensionSync -Configuration $Config -TenantFilter $TenantFilter
             }
         }
         'CustomData' {
-            Write-Host 'Perfoming Custom Data Extension Sync...'
+            Write-Information 'Perfoming Custom Data Extension Sync...'
             Invoke-CustomDataSync -TenantFilter $TenantFilter
         }
     }

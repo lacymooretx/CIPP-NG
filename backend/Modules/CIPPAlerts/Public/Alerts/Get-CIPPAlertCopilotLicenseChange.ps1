@@ -100,7 +100,7 @@ function Get-CIPPAlertCopilotLicenseChange {
         $CspSubs = $null
         $CspNote = $null
         try {
-            $Provider = Get-CIPPCSPProvider -TenantFilter $TenantFilter
+            $Provider = Get-CIPPTenantCSPProvider -TenantFilter $TenantFilter
             switch ($Provider) {
                 'Pax8' { $CspSubs = @(Get-Pax8Subscriptions -TenantFilter $TenantFilter) }
                 'Sherweb' { $CspSubs = @(Get-SherwebCurrentSubscription -TenantFilter $TenantFilter) }

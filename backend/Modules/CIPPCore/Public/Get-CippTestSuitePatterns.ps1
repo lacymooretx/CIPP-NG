@@ -32,5 +32,6 @@ function Get-CippTestSuitePatterns {
         E8               = 'Invoke-CippTestE8_*'
         SecuritySimulations = 'Invoke-CippTestSecuritySimulation_*'
         Azure            = 'Invoke-CippTestAZ_*'
+        CyberInsurance   = 'Invoke-CippTestCyberIns_*'
     }
 }

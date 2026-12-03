@@ -50,8 +50,11 @@ function Get-CIPPSchedulerBlockedCommands {
         'Get-HaloToken'
         'Invoke-SyncroRequest'
         'Get-NinjaOneToken'
+        'Get-NinjaOneUserToken'
+        'Invoke-NinjaOneDeviceWebhook'
         'Get-SherwebAuthentication'
         'Get-Pax8Authentication'
+        'Invoke-ExternalCSPRequest'
         'Get-HIBPAuth'
 
         # Secret & key material
@@ -70,6 +73,7 @@ function Get-CIPPSchedulerBlockedCommands {
         'Set-ExtensionAPIKey'
         'Remove-ExtensionAPIKey'
         'Get-CIPPOmaSettingDecryptedValue'
+        'Get-CIPPVapidKeys'
 
         # End-tenant secret material - recovery keys & admin passwords, PostExecution would exfiltrate them
         'Get-CIPPLAPSPassword'
@@ -124,6 +128,15 @@ function Get-CIPPSchedulerBlockedCommands {
         'Get-CIPPAzStorageQueueMessage'
         'Get-CIPPAzStorageQueueAnalysis'
         'Clear-CIPPAzStorageQueue'
+
+        # Reporting-cache helpers - free table, partition and row key parameters reach other tenants and tables
+        'Add-CIPPDbItem'
+        'Get-CIPPDbItem'
+        'Get-CIPPDbItemPage'
+        'Update-CIPPDbItem'
+        'Remove-CIPPDbItem'
+        'Clear-CIPPDbCache'
+        'Push-CIPPBackupReplication'
 
         # Infrastructure control - denial of service
         'Request-CIPPRestart'

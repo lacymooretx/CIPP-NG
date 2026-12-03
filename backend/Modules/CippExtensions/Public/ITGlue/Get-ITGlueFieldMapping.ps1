@@ -50,7 +50,7 @@ function Get-ITGlueFieldMapping {
             }
         } catch {
             $Message = $_.Exception.Message
-            Write-LogMessage -Message "Could not get IT Glue Flexible Asset Types, error: $Message" -Level Error -tenant 'CIPP' -API 'ITGlueMapping'
+            Write-LogMessage -Message "Could not get IT Glue Flexible Asset Types, error: $Message" -sev Error -tenant 'CIPP' -API 'ITGlueMapping'
             $FlexAssetTypes = @([PSCustomObject]@{ FieldType = 'FlexAssetTypes'; name = "Could not get Flexible Asset Types: $Message"; value = '-1' })
         }
 
@@ -65,12 +65,12 @@ function Get-ITGlueFieldMapping {
             }
         } catch {
             $Message = $_.Exception.Message
-            Write-LogMessage -Message "Could not get IT Glue Configuration Types, error: $Message" -Level Error -tenant 'CIPP' -API 'ITGlueMapping'
+            Write-LogMessage -Message "Could not get IT Glue Configuration Types, error: $Message" -sev Error -tenant 'CIPP' -API 'ITGlueMapping'
             $ConfigTypes = @([PSCustomObject]@{ FieldType = 'ConfigurationTypes'; name = "Could not get Configuration Types: $Message"; value = '-1' })
         }
     } catch {
         $Message = $_.Exception.Message
-        Write-LogMessage -Message "Could not connect to IT Glue, error: $Message" -Level Error -tenant 'CIPP' -API 'ITGlueMapping'
+        Write-LogMessage -Message "Could not connect to IT Glue, error: $Message" -sev Error -tenant 'CIPP' -API 'ITGlueMapping'
         $FlexAssetTypes = @([PSCustomObject]@{ FieldType = 'FlexAssetTypes'; name = "Could not connect: $Message"; value = '-1' })
         $ConfigTypes = @([PSCustomObject]@{ FieldType = 'ConfigurationTypes'; name = "Could not connect: $Message"; value = '-1' })
     }

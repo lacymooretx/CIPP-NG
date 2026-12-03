@@ -5,7 +5,7 @@ function Invoke-ListCSPsku {
     .ROLE
         Tenant.Directory.Read
     .DESCRIPTION
-        Lists available CSP SKUs and current subscriptions for a tenant via the Sherweb integration.
+        Lists available CSP SKUs and current subscriptions for a tenant via the enabled CSP integration (Sherweb or External CSP).
     #>
     [CmdletBinding()]
     param($Request, $TriggerMetadata)
@@ -13,8 +13,14 @@ function Invoke-ListCSPsku {
     $CurrentSkuOnly = $Request.Query.currentSkuOnly
 
     try {
-        $Provider = Get-CIPPCSPProvider -TenantFilter $TenantFilter
+        # Upstream's External CSP integration serves every tenant when enabled; otherwise the Aspendora fork picks
+        # Pax8 or Sherweb from the tenant's mapping.
+        $Provider = if ((Get-CIPPCSPProvider) -eq 'ExternalCSP') { 'ExternalCSP' } else { Get-CIPPTenantCSPProvider -TenantFilter $TenantFilter }
         switch ($Provider) {
+            'ExternalCSP' {
+                $ExternalAction = if ($CurrentSkuOnly) { 'Subscriptions' } else { 'Catalog' }
+                $GraphRequest = Invoke-ExternalCSPRequest -Action $ExternalAction -TenantFilter $TenantFilter
+            }
             'Pax8' {
                 if ($CurrentSkuOnly) {
                     $GraphRequest = Get-Pax8Subscriptions -TenantFilter $TenantFilter

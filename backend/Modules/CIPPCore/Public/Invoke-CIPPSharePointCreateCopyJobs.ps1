@@ -20,7 +20,8 @@ function Invoke-CIPPSharePointCreateCopyJobs {
         [int]$NameConflictBehavior = 1,
         [bool]$SameWebCopyMoveOptimization = $false,
         # Move: SharePoint removes each source item once it has been copied. Default stays copy.
-        [bool]$IsMoveMode = $false
+        [bool]$IsMoveMode = $false,
+        [bool]$IgnoreVersionHistory = $false
     )
 
     $SharePointInfo = Get-SharePointAdminLink -Public $false -tenantFilter $TenantFilter
@@ -32,7 +33,7 @@ function Invoke-CIPPSharePointCreateCopyJobs {
         options          = @{
             IsMoveMode                            = $IsMoveMode
             MoveButKeepSource                     = -not $IsMoveMode
-            IgnoreVersionHistory                  = $false
+            IgnoreVersionHistory                  = $IgnoreVersionHistory
             AllowSchemaMismatch                   = $true
             AllowSmallerVersionLimitOnDestination = $true
             NameConflictBehavior                  = $NameConflictBehavior

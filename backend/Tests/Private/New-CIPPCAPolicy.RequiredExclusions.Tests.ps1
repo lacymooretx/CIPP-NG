@@ -41,6 +41,11 @@ BeforeAll {
         $script:ConfirmResult
     }
 
+    # Upstream 11.5.0 checks templates for unresolved %variables% before deploying.
+    . (Join-Path $RepoRoot 'Modules/CIPPCore/Public/Functions/Get-CIPPCAUnresolvedVariable.ps1')
+    . (Join-Path $RepoRoot 'Modules/CIPPCore/Public/Functions/Resolve-CIPPCAPolicyNames.ps1')
+    . (Join-Path $RepoRoot 'Modules/CIPPCore/Public/Functions/Convert-CIPPCAUserNameToId.ps1')
+    . (Join-Path $RepoRoot 'Modules/CIPPCore/Public/Functions/Convert-CIPPCAGroupNameToId.ps1')
     . (Join-Path $RepoRoot 'Modules/CIPPCore/Public/New-CIPPCAPolicy.ps1')
 
     function Invoke-TestDeploy {
@@ -80,7 +85,7 @@ Describe 'New-CIPPCAPolicy excluded applications' {
 
     It 'still drops an ordinary app with no service principal, and now logs a warning naming it' {
         Invoke-TestDeploy -Exclusions @($script:Existing, $script:Other) | Should -Be @($script:Existing)
-        $Log = @($script:Logs | Where-Object Message -Match 'dropped')
+        $Log = @($script:Logs | Where-Object Message -Match 'not in this tenant')
         $Log.Count | Should -Be 1
         $Log[0].Sev | Should -Be 'Warning'
         $Log[0].Message | Should -Match $script:Other

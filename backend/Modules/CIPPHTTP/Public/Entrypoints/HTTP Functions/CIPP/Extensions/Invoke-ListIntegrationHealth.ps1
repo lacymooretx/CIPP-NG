@@ -82,7 +82,7 @@ function Invoke-ListIntegrationHealth {
 
     if ($Configuration.Hudu.Enabled -eq $true) {
         $Results += & $Probe 'Hudu' 'HuduMapping' {
-            Connect-HuduAPI -configuration $Configuration
+            Connect-HuduAPI
             $v = Get-HuduAppInfo
             "Reachable. Hudu $($v.version)."
         }

@@ -56,7 +56,7 @@ function Invoke-ExecCloudPCProvisioningPolicyAssign {
                 throw "Replace with no GroupIds would unassign this policy from every group ($($ExistingGroups.Count) currently assigned). If that is intended, resend with AllowRemoveAll=true."
             }
             if ($Removing.Count -gt 0) {
-                Write-LogMessage -headers $Headers -API $APIName -tenant $TenantFilter -message "Cloud PC policy $PolicyId : Replace mode is removing $($Removing.Count) existing assignment(s): $($Removing -join ', ')" -Sev 'Warn'
+                Write-LogMessage -headers $Headers -API $APIName -tenant $TenantFilter -message "Cloud PC policy $PolicyId : Replace mode is removing $($Removing.Count) existing assignment(s): $($Removing -join ', ')" -Sev 'Warning'
             }
         }
 
