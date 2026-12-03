@@ -1201,6 +1201,12 @@
     "description": "Reads Entra audit category AzureRBACRoleManagementElevateAccess (last 25 hours): an elevation raises a Warning once, a removal Info. Also lists User Access Administrator or other role assignments at Azure root scope '/' through any subscription CIPP-SAM can read (Reader is enough); each raises a Warning once and resolves when removed. GDAP partner admins cannot elevate, so only native tenant accounts trigger it. Report only."
   },
   {
+    "name": "ConnectionFilterUnapprovedEntry",
+    "label": "Alert when the connection filter IP allow list holds an entry that is not approved",
+    "recommendedRunInterval": "4h",
+    "description": "Reads the Default hosted connection filter policy live and compares its IP allow list with the 'Add entries to the connection filter IP allow list' standard for the tenant (entries it adds plus 'Other approved entries'). Each unapproved entry raises a Warning once, whoever added it, and resolves when it is removed or approved. Mail from allow-listed IPs skips spam filtering. Report only."
+  },
+  {
     "name": "SmsMfaReliance",
     "label": "Alert on users and admins relying on SMS/voice MFA, and on Authenticator/passkey coverage regressing",
     "recommendedRunInterval": "7d",

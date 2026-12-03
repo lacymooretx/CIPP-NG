@@ -3,6 +3,14 @@
   "areas": ["Identity", "Email", "Endpoint", "Teams & SharePoint", "Tenant", "Security", "Alerts", "Integrations", "Platform"],
   "entries": [
     {
+      "id": "connection-filter-unapproved-alert",
+      "date": "2026-12-02",
+      "title": "Alert for unapproved IP allow list entries",
+      "area": "Alerts",
+      "summary": "A scripted alert checks every tenant's connection filter IP allow list every 4 hours and raises a ticket for any entry that is not approved in the allow list standard, whoever added it. It resolves when the entry is removed or approved.",
+      "ref": "CW 61813"
+    },
+    {
       "id": "connection-filter-approved-exceptions",
       "date": "2026-12-02",
       "title": "Approved IP allow list entries no longer fail the check",
