@@ -298,7 +298,12 @@ export const CippRestoreBackupDrawer = ({
   const [drawerVisible, setDrawerVisible] = useState(false)
   const userSettingsDefaults = useSettings()
   const tenantFilter = userSettingsDefaults.currentTenant || ''
-  const tenantLabel = useTenantLabel(tenantFilter)
+  // If in AllTenants context, use the tenant from the backup data
+  const restoreTenant =
+    isMultiTenant(tenantFilter) && backupData?.tenantSource
+      ? backupData.tenantSource
+      : tenantFilter
+  const tenantLabel = useTenantLabel(restoreTenant)
 
   const formControl = useForm({
     mode: 'onChange',
@@ -333,11 +338,6 @@ export const CippRestoreBackupDrawer = ({
 
   const { isValid, isDirty } = useFormState({ control: formControl.control })
 
-  // If in AllTenants context, use the tenant from the backup data
-  const restoreTenant =
-    isMultiTenant(tenantFilter) && backupData?.tenantSource
-      ? backupData.tenantSource
-      : tenantFilter
   const watched = useWatch({ control: formControl.control })
   const selectedBackupName = watched.backup?.value || watched.backup
 
@@ -581,7 +581,7 @@ export const CippRestoreBackupDrawer = ({
                 multiple={false}
                 api={{
                   url: '/api/ExecListBackup',
-                  queryKey: `BackupList-${tenantFilter}-autocomplete`,
+                  queryKey: `BackupList-${restoreTenant}-autocomplete`,
                   labelField: (option) => {
                     const match = option.BackupName.match(
                       /.*_(\d{4}-\d{2}-\d{2})-(\d{2})(\d{2})/
@@ -598,7 +598,7 @@ export const CippRestoreBackupDrawer = ({
                   data: {
                     Type: 'Scheduled',
                     NameOnly: true,
-                    tenantFilter: tenantFilter,
+                    tenantFilter: restoreTenant,
                   },
                 }}
                 formControl={formControl}

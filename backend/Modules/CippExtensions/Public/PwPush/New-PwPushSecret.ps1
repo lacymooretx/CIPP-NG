@@ -75,7 +75,9 @@ function New-PwPushSecret {
     if (![string]::IsNullOrWhiteSpace($Name)) { $PushBody['name'] = $Name }
     if ($Configuration.ExpireAfterDays) { $PushBody['expire_after_days'] = [int]$Configuration.ExpireAfterDays }
     if ($Configuration.DeletableByViewer -eq $true) { $PushBody['deletable_by_viewer'] = $true }
-    if (![string]::IsNullOrEmpty($Configuration.DefaultPassphrase)) { $PushBody['passphrase'] = $Configuration.DefaultPassphrase }
+    # Since 11.6.0 the saved passphrase is a stored secret and the configuration only holds a marker.
+    $Passphrase = if ($Configuration.DefaultPassphrase -eq 'SentToKeyVault') { Get-ExtensionAPIKey -Extension 'PWPushDefaultPassphrase' -Address $Configuration.BaseUrl } else { $Configuration.DefaultPassphrase }
+    if (![string]::IsNullOrEmpty($Passphrase)) { $PushBody['passphrase'] = $Passphrase }
     if ($Configuration.AccountId.value) { $PushBody['account_id'] = $Configuration.AccountId.value }
 
     $ConfiguredViews = if ($Configuration.ExpireAfterViews) { [int]$Configuration.ExpireAfterViews } else { 0 }

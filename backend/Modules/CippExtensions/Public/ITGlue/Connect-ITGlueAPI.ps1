@@ -4,8 +4,6 @@ function Connect-ITGlueAPI {
         $Configuration
     )
 
-    $APIKey = Get-ExtensionAPIKey -Extension 'ITGlue'
-
     $Region = if ($Configuration.ITGlue.Region) { $Configuration.ITGlue.Region } else { 'US' }
     $script:ITGlueBaseUrl = switch ($Region) {
         'EU' { 'https://api.eu.itglue.com' }
@@ -13,6 +11,7 @@ function Connect-ITGlueAPI {
         default { 'https://api.itglue.com' }
     }
 
+    $APIKey = Get-ExtensionAPIKey -Extension 'ITGlue' -Address $script:ITGlueBaseUrl
     $script:ITGlueHeaders = @{
         'x-api-key'    = $APIKey
         'Content-Type' = 'application/vnd.api+json'
@@ -20,7 +19,7 @@ function Connect-ITGlueAPI {
     }
 
     if ($Configuration.ITGlue.CFEnabled -eq $true -and $Configuration.CFZTNA.Enabled -eq $true) {
-        $CFAPIKey = Get-ExtensionAPIKey -Extension 'CFZTNA'
+        $CFAPIKey = Get-ExtensionAPIKey -Extension 'CFZTNA' -Address $script:ITGlueBaseUrl
         $script:ITGlueHeaders['CF-Access-Client-Id'] = $Configuration.CFZTNA.ClientId
         $script:ITGlueHeaders['CF-Access-Client-Secret'] = "$CFAPIKey"
         Write-Information 'CF-Access headers added to IT Glue API request'

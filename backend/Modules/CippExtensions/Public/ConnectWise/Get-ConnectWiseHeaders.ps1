@@ -8,7 +8,7 @@ function Get-ConnectWiseHeaders {
         throw 'ConnectWise Manage configuration is incomplete. CompanyID and PublicKey are required.'
     }
 
-    $PrivateKey = Get-ExtensionAPIKey -Extension 'ConnectWise'
+    $PrivateKey = Get-ExtensionAPIKey -Extension 'ConnectWise' -Address $Configuration.BaseURL
     $AuthString = "$($Configuration.CompanyID)+$($Configuration.PublicKey):$PrivateKey"
     $EncodedAuth = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($AuthString))
 

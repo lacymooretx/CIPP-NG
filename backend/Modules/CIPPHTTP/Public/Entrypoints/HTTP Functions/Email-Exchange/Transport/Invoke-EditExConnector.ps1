@@ -5,21 +5,7 @@ function Invoke-EditExConnector {
     .ROLE
         Exchange.Connector.ReadWrite
     .DESCRIPTION
-        Edits an Exchange Online mail connector. Toggles the connector Enabled state and,
-        for Inbound connectors, configures Enhanced Filtering for Connectors ("skip listing")
-        so spoof/DMARC/external-tag evaluation uses the real sender IP when mail is fronted by
-        a 3rd-party gateway (Avanan / Proofpoint / Mimecast, etc.).
-
-        Body/query params:
-          tenantFilter (required)
-          GUID         (required) - connector Identity
-          Type         (required) - 'Inbound' or 'Outbound'
-          State        - 'Enable' / 'Disable'. If omitted, the Enabled state is left unchanged.
-        Enhanced Filtering (Inbound connectors only):
-          EFSkipLastIP - bool. Skip the last/most-recent IP. Mutually exclusive with EFSkipIPs.
-          EFSkipIPs    - array or comma/newline string of IPs/CIDRs to skip.
-          EFUsers      - array or comma/newline string of recipients EF applies to (empty = all).
-          EFTestMode   - bool.
+        Enables or disables an Exchange Online connector (State), or updates its settings with the connector fields supplied in the body.
     #>
     [CmdletBinding()]
     param($Request, $TriggerMetadata)
@@ -28,75 +14,67 @@ function Invoke-EditExConnector {
     $Headers = $Request.Headers
 
     $TenantFilter = $Request.Query.tenantFilter ?? $Request.Body.tenantFilter
-    $Guid = $Request.Query.GUID ?? $Request.Body.GUID
-    $Type = $Request.Query.Type ?? $Request.Body.Type
     $ConnectorState = $Request.Query.State ?? $Request.Body.State
+    $Guid = $Request.Query.GUID ?? $Request.Body.GUID
+    # Inbound or Outbound
+    $Type = $Request.Query.Type ?? $Request.Body.Type
 
-    # Loose truthy coercion for query/body flags (query values arrive as strings).
-
-    # Normalize a value that may be an array (JSON body) or a delimited string (query) to string[].
-    $ToEFArray = {
-        param($Value)
-        if ($null -eq $Value) { return $null }
-        if ($Value -is [array]) { return @($Value | ForEach-Object { "$_".Trim() } | Where-Object { $_ }) }
-        return @("$Value" -split '[\r\n,;]' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+    if ([string]::IsNullOrWhiteSpace($Guid)) {
+        return ([HttpResponseContext]@{ StatusCode = [HttpStatusCode]::BadRequest; Body = @{ Results = 'GUID is required' } })
+    }
+    if ($Type -notin @('Inbound', 'Outbound')) {
+        return ([HttpResponseContext]@{ StatusCode = [HttpStatusCode]::BadRequest; Body = @{ Results = 'Type must be Inbound or Outbound' } })
     }
 
-    # Enhanced Filtering inputs (Inbound connectors only)
-    $EFSkipLastIPRaw = $Request.Body.EFSkipLastIP ?? $Request.Query.EFSkipLastIP
-    $EFTestModeRaw = $Request.Body.EFTestMode ?? $Request.Query.EFTestMode
-    $EFSkipIPs = & $ToEFArray ($Request.Body.EFSkipIPs ?? $Request.Query.EFSkipIPs)
-    $EFUsers = & $ToEFArray ($Request.Body.EFUsers ?? $Request.Query.EFUsers)
-    $HasEFChange = ($null -ne $EFSkipLastIPRaw) -or ($null -ne $EFTestModeRaw) -or ($null -ne $EFSkipIPs) -or ($null -ne $EFUsers)
+    $Params = @{ Identity = $Guid }
+    if ($ConnectorState) {
+        $Params.Enabled = $ConnectorState -eq 'Enable'
+        $Message = "Set Connector $($Guid) to $($ConnectorState)"
+    } else {
+        $ListFields = @('SenderDomains', 'SenderIPAddresses', 'EFSkipIPs', 'EFUsers', 'RecipientDomains', 'SmartHosts', 'AssociatedAcceptedDomains', 'TrustedOrganizations')
+        if ($Type -eq 'Inbound') {
+            $Fields = @('Name', 'Comment', 'Enabled', 'ConnectorType', 'SenderDomains', 'SenderIPAddresses', 'RequireTls', 'TlsSenderCertificateName', 'RestrictDomainsToIPAddresses', 'RestrictDomainsToCertificate', 'TreatMessagesAsInternal', 'EFSkipLastIP', 'EFSkipIPs', 'EFUsers', 'AssociatedAcceptedDomains', 'TrustedOrganizations')
+        } else {
+            $Fields = @('Name', 'Comment', 'Enabled', 'ConnectorType', 'RecipientDomains', 'UseMXRecord', 'SmartHosts', 'TlsSettings', 'TlsDomain', 'RouteAllMessagesViaOnPremises', 'IsTransportRuleScoped', 'CloudServicesMailEnabled', 'TestMode', 'AllAcceptedDomains', 'SenderRewritingEnabled', 'MtaStsMode', 'SmtpDaneMode')
+        }
+        $BodyProperties = $Request.Body.PSObject.Properties
+        foreach ($Field in $Fields) {
+            if ($null -eq $BodyProperties) { break }
+            $Property = $BodyProperties[$Field]
+            if ($null -eq $Property) { continue }
+            $Value = $Property.Value
+            # An emptied list is sent as an empty array so Exchange clears it.
+            if ($Field -in $ListFields) {
+                $Params[$Field] = [string[]]@(foreach ($Item in @($Value)) { if (-not [string]::IsNullOrWhiteSpace($Item)) { "$Item".Trim() } })
+            } elseif ($Value -is [string] -and [string]::IsNullOrWhiteSpace($Value)) {
+                $Params[$Field] = $null
+            } else {
+                $Params[$Field] = $Value
+            }
+        }
+        if ($Params.Count -eq 1) {
+            return ([HttpResponseContext]@{ StatusCode = [HttpStatusCode]::BadRequest; Body = @{ Results = 'Provide State or at least one connector setting to change' } })
+        }
+        if ($Params.ContainsKey('Name') -and [string]::IsNullOrWhiteSpace($Params.Name)) {
+            return ([HttpResponseContext]@{ StatusCode = [HttpStatusCode]::BadRequest; Body = @{ Results = 'Connector name cannot be empty' } })
+        }
+        $Message = "Updated $Type connector $($Params.Name ?? $Guid)"
+    }
 
     try {
-        if (-not $Guid) { throw 'GUID (connector Identity) is required.' }
-        if ($Type -notin @('Inbound', 'Outbound')) { throw "Type must be 'Inbound' or 'Outbound'." }
-        if ($HasEFChange -and $Type -ne 'Inbound') { throw 'Enhanced Filtering settings are only valid on Inbound connectors.' }
-
-        $Params = @{ Identity = $Guid }
-
-        # Only touch Enabled when State was explicitly provided, so EF-only edits don't flip it.
-        if (-not [string]::IsNullOrEmpty($ConnectorState)) {
-            $Params.Enabled = $ConnectorState -eq 'Enable'
-        }
-
-        if ($HasEFChange) {
-            if ($null -ne $EFSkipLastIPRaw) { $Params.EFSkipLastIP = (ConvertTo-CIPPBoolean -Value $EFSkipLastIPRaw) }
-            if ($null -ne $EFTestModeRaw) { $Params.EFTestMode = (ConvertTo-CIPPBoolean -Value $EFTestModeRaw) }
-            # EFSkipIPs and EFSkipLastIP are mutually exclusive in EXO; setting explicit IPs
-            # requires EFSkipLastIP=$false. Apply that automatically when the caller didn't specify.
-            if ($null -ne $EFSkipIPs) {
-                $Params.EFSkipIPs = $EFSkipIPs
-                if ($null -eq $EFSkipLastIPRaw) { $Params.EFSkipLastIP = $false }
-            }
-            if ($null -ne $EFUsers) { $Params.EFUsers = $EFUsers }
-        }
-
-        if ($Params.Keys.Count -le 1) { throw 'No connector changes supplied (provide State and/or Enhanced Filtering settings).' }
-
         $null = New-ExoRequest -tenantid $TenantFilter -cmdlet "Set-$($Type)Connector" -cmdParams $Params -UseSystemMailbox $true
-
-        $ChangeParts = [System.Collections.Generic.List[string]]::new()
-        if ($Params.ContainsKey('Enabled')) { $ChangeParts.Add("Enabled=$($Params.Enabled)") }
-        if ($Params.ContainsKey('EFSkipLastIP')) { $ChangeParts.Add("EFSkipLastIP=$($Params.EFSkipLastIP)") }
-        if ($Params.ContainsKey('EFSkipIPs')) { $ChangeParts.Add("EFSkipIPs=[$($Params.EFSkipIPs -join ', ')]") }
-        if ($Params.ContainsKey('EFUsers')) { $ChangeParts.Add("EFUsers=[$($Params.EFUsers -join ', ')]") }
-        if ($Params.ContainsKey('EFTestMode')) { $ChangeParts.Add("EFTestMode=$($Params.EFTestMode)") }
-        $Result = "Updated $Type connector $($Guid): $($ChangeParts -join '; ')"
-
-        Write-LogMessage -Headers $Headers -API $APIName -tenant $TenantFilter -message $Result -sev Info
+        $Result = $Message
+        Write-LogMessage -Headers $Headers -API $APIName -tenant $TenantFilter -message $Message -sev Info
         $StatusCode = [HttpStatusCode]::OK
     } catch {
-        $ErrorMessage = Get-CIPPException -Exception $_
-        Write-LogMessage -Headers $Headers -API $APIName -tenant $TenantFilter -message "Failed editing Connector $($Guid). Error: $($ErrorMessage.NormalizedError)" -Sev Error -LogData $ErrorMessage
-        $Result = $ErrorMessage.NormalizedError
-        $StatusCode = [HttpStatusCode]::InternalServerError
+        $ErrorMessage = Get-CippException -Exception $_
+        $Result = "Failed to update connector $($Guid): $($ErrorMessage.NormalizedError)"
+        Write-LogMessage -Headers $Headers -API $APIName -tenant $TenantFilter -message $Result -Sev Error -LogData $ErrorMessage
+        $StatusCode = Get-CippErrorStatusCode -ErrorRecord $_
     }
 
     return ([HttpResponseContext]@{
             StatusCode = $StatusCode
-            Body       = @{Results = $Result }
+            Body       = @{ Results = $Result }
         })
-
 }

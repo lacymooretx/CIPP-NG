@@ -42,7 +42,7 @@ function Invoke-PwPushRequest {
     $BaseUrl = if (![string]::IsNullOrWhiteSpace($Configuration.BaseUrl)) { $Configuration.BaseUrl.Trim().TrimEnd('/') } else { 'https://pwpush.com' }
     if ($BaseUrl -notmatch '^https?://') { $BaseUrl = "https://$BaseUrl" }
 
-    $ApiKey = Get-ExtensionAPIKey -Extension 'PWPush'
+    $ApiKey = Get-ExtensionAPIKey -Extension 'PWPush' -Address $BaseUrl
     if ([string]::IsNullOrWhiteSpace($ApiKey)) { throw 'No PwPush API key is configured.' }
 
     $Headers = @{ 'Accept' = 'application/json' }
@@ -57,7 +57,7 @@ function Invoke-PwPushRequest {
     }
 
     if ($Configuration.CFEnabled -eq $true -and $Configuration.FullConfiguration.CFZTNA.Enabled -eq $true) {
-        $CFAPIKey = Get-ExtensionAPIKey -Extension 'CFZTNA'
+        $CFAPIKey = Get-ExtensionAPIKey -Extension 'CFZTNA' -Address $BaseUrl
         $Headers['CF-Access-Client-Id'] = $Configuration.FullConfiguration.CFZTNA.ClientId
         $Headers['CF-Access-Client-Secret'] = "$CFAPIKey"
     }

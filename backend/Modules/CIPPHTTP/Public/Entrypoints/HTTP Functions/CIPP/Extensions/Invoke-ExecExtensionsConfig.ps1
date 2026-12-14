@@ -16,6 +16,12 @@ function Invoke-ExecExtensionsConfig {
     $APIName = $Request.Params.CIPPEndpoint
     $Headers = $Request.Headers
 
+    if (@(Test-CIPPAccess -Request $Request -TenantList) -notcontains 'AllTenants') {
+        return ([HttpResponseContext]@{
+                StatusCode = [HttpStatusCode]::Forbidden
+                Body       = @{ 'Results' = 'Saving integration settings requires access to all tenants.' }
+            })
+    }
 
     $Body = [PSCustomObject]$Request.Body
     $NinjaOneSettings = $Body.NinjaOne
@@ -32,7 +38,26 @@ function Invoke-ExecExtensionsConfig {
         )
         $Table = Get-CIPPTable -TableName Extensionsconfig
         $StoredConfig = (Get-CIPPAzDataTableEntity @Table -Filter "PartitionKey eq 'CippExtensions' and RowKey eq 'Config'").config
+        $StoredConfigJson = $StoredConfig
         $StoredConfig = if ($StoredConfig) { $StoredConfig | ConvertFrom-Json -Depth 10 } else { $null }
+
+        # Aspendora fork, merge by default: a caller that posts only `{ITGlue: {...}}` must not wipe the other saved
+        # blocks. This runs before every check below, because those read a missing block as cleared: they would
+        # delete its stored secrets and ticketing sign-in. ?replace=true keeps the full-replace behaviour.
+        # -eq $true also matches the string 'true' off the query string, and it is what types the parameter as a
+        # boolean in the generated spec (see EntrypointBooleanFlags).
+        $Replace = ($Request.Query.replace -eq $true)
+        if (-not $Replace -and $StoredConfigJson) {
+            $IncomingKeys = @($Body.PSObject.Properties.Name)
+            # Parsed again, so later edits to $Body do not change $StoredConfig.
+            foreach ($Prop in ($StoredConfigJson | ConvertFrom-Json -Depth 10).PSObject.Properties) {
+                if ($IncomingKeys -notcontains $Prop.Name) {
+                    $Body | Add-Member -NotePropertyName $Prop.Name -NotePropertyValue $Prop.Value -Force
+                }
+            }
+            $NinjaOneSettings = $Body.NinjaOne
+            $HaloSettings = $Body.HaloPSA
+        }
 
         # An old value on a disabled NinjaOne that nobody is changing must not block saving other integrations.
         $SetNinjaHostname = "$($Body.NinjaOne.Instance)" -replace '/ws', '' -replace 'https://', ''
@@ -49,28 +74,32 @@ function Invoke-ExecExtensionsConfig {
             @{ Name = 'NinjaOne'; Fields = @('Instance'); Secrets = { param($c) 'NinjaOne' } }
             @{ Name = 'Syncro'; Fields = @('Subdomain'); Secrets = { param($c) 'Syncro' } }
             @{ Name = 'ExternalCSP'; Fields = @('TestUrl', 'CatalogUrl', 'SubscriptionsUrl', 'OrderUrl', 'QuantityUrl', 'CancelUrl'); Url = $true; Secrets = { param($c) 'ExternalCSP' } }
+            @{ Name = 'Cloudflare webhook'; Fields = @(); Secrets = { param($c) if ($c.CFZTNA.WebhookEnabled -eq $true -and $c.CFZTNA.Enabled -eq $true) { 'CFZTNA' } } }
         )
         foreach ($Route in $SecretRoutes) {
-            # No address means nothing is sent anywhere (PWPush falls back to pwpush.com).
-            if (-not ($Route.Fields | Where-Object { "$($Body.($Route.Name).$_)".Trim() })) { continue }
+            # No address means nothing is sent anywhere, except for PWPush, which falls back to pwpush.com.
+            if ($Route.Name -ne 'PWPush' -and $Route.Fields -and -not ($Route.Fields | Where-Object { "$($Body.($Route.Name).$_)".Trim() })) { continue }
             $Moved = $false
             foreach ($Field in $Route.Fields) {
                 $New = "$($Body.($Route.Name).$Field)".Trim()
                 if ($New.TrimEnd('/') -eq "$($StoredConfig.($Route.Name).$Field)".Trim().TrimEnd('/')) { continue }
                 $Moved = $true
                 $Parsed = $null
-                if ($Route.Url -and $New -and (-not [uri]::TryCreate($New, [System.UriKind]::Absolute, [ref]$Parsed) -or $Parsed.Scheme -ne 'https' -or $Parsed.UserInfo)) {
+                if ($Route.Url -and $New -and ($New -match '\s' -or -not [uri]::TryCreate($New, [System.UriKind]::Absolute, [ref]$Parsed) -or $Parsed.Scheme -ne 'https' -or $Parsed.UserInfo)) {
                     $Refusals.Add("$($Route.Name) $Field must be an https URL without embedded credentials.")
                 }
             }
-            # Cloudflare Access only adds headers to the same request, so switching it on needs no new key.
             $OldSecrets = if ($StoredConfig) { @(& $Route.Secrets $StoredConfig) } else { @() }
             foreach ($Secret in @(& $Route.Secrets $Body)) {
                 $Key = $Body.$Secret.APIKey
-                $Started = $Secret -ne 'CFZTNA' -and $OldSecrets -notcontains $Secret
+                $Started = $OldSecrets -notcontains $Secret
                 if ((-not $Key -or $Key -eq 'SentToKeyVault') -and ($Moved -or $Started)) {
-                    $Refusals.Add("The $($Route.Name) settings change where the $Secret API key is sent, so the stored key is not reused. Enter a new $Secret API key to save.")
+                    $KeyName = if ($Secret -eq 'CFZTNA') { 'Cloudflare client secret' } else { "$Secret API key" }
+                    $Refusals.Add("The $($Route.Name) settings change where the $KeyName is sent, so the stored key is not reused. Enter a new $KeyName to save.")
                 }
+            }
+            if ($Moved -and $Route.Name -eq 'PWPush' -and $Body.PWPush.DefaultPassphrase -eq 'SentToKeyVault') {
+                $Refusals.Add('The PWPush settings change where the default passphrase is sent, so the stored passphrase is not reused. Enter the default passphrase again, or clear it, to save.')
             }
         }
         if ($Body.ExternalCSP.Enabled -eq $true) {
@@ -84,6 +113,7 @@ function Invoke-ExecExtensionsConfig {
                 }
             }
         }
+        $SecretFields = @{ PWPush = 'DefaultPassphrase'; Sherweb = 'SubscriptionKey'; Gradient = 'VendorKey' }
         # What this save changes, for the logbook. Key values are never recorded, only that a new one was entered.
         $Changes = [ordered]@{}
         $Shown = { param($Value) if ($null -eq $Value) { '' } elseif ($Value -is [string] -or $Value -is [valuetype]) { "$Value" } else { ConvertTo-Json -InputObject $Value -Compress -Depth 5 } }
@@ -94,6 +124,12 @@ function Invoke-ExecExtensionsConfig {
                 if ($Field -eq 'APIKey') {
                     if ($Body.$Extension.APIKey -and $Body.$Extension.APIKey -ne 'SentToKeyVault') {
                         $Changes["$Extension.APIKey"] = 'new key entered'
+                    }
+                    continue
+                }
+                if ($Field -eq $SecretFields[$Extension]) {
+                    if ($Body.$Extension.$Field -and $Body.$Extension.$Field -ne 'SentToKeyVault') {
+                        $Changes["$Extension.$Field"] = 'new value entered'
                     }
                     continue
                 }
@@ -128,11 +164,25 @@ function Invoke-ExecExtensionsConfig {
             $Body.Hudu.NextSync = ''
         }
 
+        $ITGlueSchedule = $null
         if ($Body.ITGlue.NextSync) {
-            $Timestamp = [datetime]::UnixEpoch.AddSeconds([int]$Body.ITGlue.NextSync).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
-            Register-CIPPExtensionScheduledTasks -Reschedule -NextSync $Body.ITGlue.NextSync -Extensions 'ITGlue'
+            $Timestamp = [datetime]::UnixEpoch.AddSeconds([int]$Body.ITGlue.NextSync).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
+            $ITGlueSchedule = @{ Reschedule = $true; NextSync = $Body.ITGlue.NextSync; Extensions = 'ITGlue' }
             $AddedText = "$AddedText Next IT Glue sync will be at $Timestamp."
             $Body.ITGlue.NextSync = ''
+        }
+
+        # A ticketing sign-in belongs to the NinjaOne instance and API client it was made with.
+        $OldNinja = "$("$($StoredConfig.NinjaOne.Instance)".Trim()) $("$($StoredConfig.NinjaOne.ClientID)".Trim())"
+        $NewNinja = "$("$($NinjaOneSettings.Instance)".Trim()) $("$($NinjaOneSettings.ClientID)".Trim())"
+        if ($OldNinja.Trim() -and $OldNinja -ne $NewNinja) {
+            $null = Remove-ExtensionAPIKey -Extension 'NinjaOneRefreshToken'
+            $OAuthTable = Get-CIPPTable -TableName ExtensionOAuth
+            $Connection = Get-CIPPAzDataTableEntity @OAuthTable -Filter "PartitionKey eq 'Connection' and RowKey eq 'NinjaOne'"
+            if ($Connection) {
+                Remove-CIPPAzDataTableEntity @OAuthTable -Entity $Connection -Force
+                $AddedText = "$AddedText The NinjaOne instance or API client ID changed, so the ticketing sign-in was removed. Select Connect NinjaOne on the integration page to sign in again."
+            }
         }
 
         # Aspendora fork: ConnectWise and ITGlue are fork extensions that store an API key.
@@ -161,29 +211,17 @@ function Invoke-ExecExtensionsConfig {
             }
             $Body.$APIKey = $Body.$APIKey | Select-Object * -ExcludeProperty ResetPassword
         }
-        # Merge-by-default: callers that POST only `{ITGlue: {...}}` should not wipe
-        # the `ConnectWise`, `Pax8`, `Sherweb`, etc. blocks in the saved config.
-        # Pass ?replace=true on the query string for the old full-replace behavior.
-        # -eq $true also matches the string 'true' off the query string, and it is what
-        # types the parameter as a boolean in the generated spec (see EntrypointBooleanFlags).
-        $Replace = ($Request.Query.replace -eq $true)
-        if (-not $Replace) {
-            try {
-                $Existing = (Get-CIPPAzDataTableEntity @Table).config | ConvertFrom-Json -ErrorAction Stop
-            } catch { $Existing = $null }
-            if ($Existing) {
-                # For each top-level extension already saved, copy it onto $Body
-                # unless $Body already has its own version (incoming wins).
-                $IncomingKeys = @($Body.PSObject.Properties.Name)
-                foreach ($Prop in $Existing.PSObject.Properties) {
-                    if ($IncomingKeys -notcontains $Prop.Name) {
-                        $Body | Add-Member -NotePropertyName $Prop.Name -NotePropertyValue $Prop.Value -Force
-                    }
-                }
-                Write-Information ("ExecExtensionsConfig: merge mode kept {0} existing extension block(s)" -f ($Existing.PSObject.Properties.Name.Count - $IncomingKeys.Count))
+        foreach ($Extension in $SecretFields.Keys) {
+            $Field = $SecretFields[$Extension]
+            $Value = $Body.$Extension.$Field
+            if ($Value -eq 'SentToKeyVault') { $Value = $StoredConfig.$Extension.$Field }
+            if ($Value -and $Value -ne 'SentToKeyVault') {
+                $null = Set-ExtensionAPIKey -Extension "$Extension$Field" -APIKey $Value
+                $Body.$Extension.$Field = 'SentToKeyVault'
+            } elseif (-not $Value -and $StoredConfig.$Extension.$Field -eq 'SentToKeyVault') {
+                $null = Remove-ExtensionAPIKey -Extension "$Extension$Field"
             }
         }
-
         $Body = $Body | Select-Object * -ExcludeProperty APIKey, Enabled | ConvertTo-Json -Depth 10 -Compress
         $Config = @{
             'PartitionKey' = 'CippExtensions'
@@ -193,19 +231,17 @@ function Invoke-ExecExtensionsConfig {
 
         Add-CIPPAzDataTableEntity @Table -Entity $Config -Force | Out-Null
 
-        #Write-Information ($Request.Headers | ConvertTo-Json)
-        $AddObject = @{
-            PartitionKey = 'InstanceProperties'
-            RowKey       = 'CIPPURL'
-            Value        = [string]([System.Uri]$Headers.'x-ms-original-url').Host
+        try {
+            Assert-CippTenantAccess -Request $Request -TenantFilter 'AllTenants' -RequiredPermission 'CIPP.AppSettings.ReadWrite'
+            $null = Get-CIPPHostname -Headers $Headers -PreferCustomDomain -Save
+        } catch [System.UnauthorizedAccessException] {
+            Write-Information 'Instance address not stored: no role of the caller holds CIPP.AppSettings.ReadWrite for all tenants.'
         }
-        Write-Information ($AddObject | ConvertTo-Json -Compress)
-        $ConfigTable = Get-CIPPTable -tablename 'Config'
-        Add-AzDataTableEntity @ConfigTable -Entity $AddObject -Force | Out-Null
 
         if ($ScheduleParameters.Count -gt 0) {
             Register-CIPPExtensionScheduledTasks @ScheduleParameters
         }
+        if ($ITGlueSchedule) { Register-CIPPExtensionScheduledTasks @ITGlueSchedule }
         Register-CIPPExtensionScheduledTasks
 
         # Credential fields are created or adopted on save so the mapping page shows them before the first sync

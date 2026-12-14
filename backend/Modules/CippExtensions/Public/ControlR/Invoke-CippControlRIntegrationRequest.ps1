@@ -21,7 +21,7 @@ function Invoke-CippControlRIntegrationRequest {
         [int]$TimeoutSec = 60
     )
 
-    $Token = Get-ExtensionAPIKey -Extension 'ControlRIntegration'
+    $Token = Get-ExtensionAPIKey -Extension 'ControlRIntegration' -Address 'https://control.aspendora.com'
     if ([string]::IsNullOrWhiteSpace($Token)) {
         return [pscustomobject]@{ Status = 500; Data = $null; Message = 'The ControlR integration token is not configured (key vault secret ControlRIntegration).' }
     }

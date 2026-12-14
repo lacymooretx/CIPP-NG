@@ -48,7 +48,7 @@ function Invoke-CippHuduRequest {
     if ([string]::IsNullOrWhiteSpace($BaseUrl)) { throw 'The Hudu base URL is not configured.' }
     $BaseUrl = $BaseUrl.TrimEnd('/')
 
-    $APIKey = Get-ExtensionAPIKey -Extension 'Hudu'
+    $APIKey = Get-ExtensionAPIKey -Extension 'Hudu' -Address $Configuration.Hudu.BaseURL
     if ([string]::IsNullOrWhiteSpace($APIKey)) { throw 'No Hudu API key is stored for the Hudu extension.' }
 
     $Query = if ($Params.Count -gt 0) {

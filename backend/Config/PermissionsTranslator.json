@@ -18718,6 +18718,13 @@
     "value": "OrgSettings-Planner.ReadWrite.All"
   },
   {
+    "description": "Allows the app to enable hard deletion protection settings on users, applications, groups, and service principals without a signed-in user. Requires Global Administrator or Backup Administrator role.",
+    "displayName": "Enable hard deletion protection settings",
+    "id": "87f25f46-ce1e-47ed-935c-9d70b296f060",
+    "origin": "Application (Microsoft Graph)",
+    "value": "HardDeletionSetting.ReadWrite.Enable"
+  },
+  {
     "description": "Read and write all on-premises directory synchronization information",
     "displayName": "Read and write all on-premises directory synchronization information",
     "id": "c2d95988-7604-4ba1-aaed-38a5f82a51c7",

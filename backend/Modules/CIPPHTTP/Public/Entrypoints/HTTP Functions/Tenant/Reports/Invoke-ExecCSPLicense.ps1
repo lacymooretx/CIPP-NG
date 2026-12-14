@@ -8,10 +8,12 @@ function Invoke-ExecCSPLicense {
     [CmdletBinding()]
     param($Request, $TriggerMetadata)
     $Headers = $Request.Headers
+    $APIName = $Request.Params.CIPPEndpoint ?? 'ExecCSPLicense'
 
     $TenantFilter = $Request.Body.tenantFilter
     $Action = $Request.Body.Action
     $SKU = $Request.Body.SKU.value ?? $Request.Body.SKU
+    $LogTarget = if ($SKU) { "SKU '$SKU'" } else { "subscription(s) '$(@($Request.Body.SubscriptionIds) -join ', ')'" }
 
     if ((Get-CIPPCSPProvider) -eq 'ExternalCSP') {
         try {
@@ -23,9 +25,11 @@ function Invoke-ExecCSPLicense {
                 default { throw "The '$Action' action is not supported by the External CSP integration." }
             }
             $Result = 'License change executed successfully.'
+            Write-LogMessage -headers $Headers -API $APIName -tenant $TenantFilter -message "Executed External CSP license action '$Action' for $LogTarget" -Sev 'Info'
             $StatusCode = [HttpStatusCode]::OK
         } catch {
             $Result = "Failed to execute license change. Error: $_"
+            Write-LogMessage -headers $Headers -API $APIName -tenant $TenantFilter -message $Result -Sev 'Error' -LogData (Get-CippException -Exception $_)
             $StatusCode = [HttpStatusCode]::InternalServerError
         }
         return [HttpResponseContext]@{
@@ -70,66 +74,63 @@ function Invoke-ExecCSPLicense {
         # decreases on committed products, so the decrease can only take effect at renewal).
         # (The switch above already handles Cancel per-provider, so upstream's duplicate Cancel block is intentionally omitted.)
         if ($Action -eq 'ScheduleRemoval') {
-            $RemoveCount = [int]($Request.Body.Remove ?? 1)
-            if ($RemoveCount -lt 1) { $RemoveCount = 1 }
-            # Committed (NCE) subscriptions can only be decreased in the first seven days of a new term,
-            # so the task must run just AFTER the renewal date, never before it. Clamp to 1-6 days so it
-            # always lands inside that window while giving Sherweb a day to process the renewal.
-            $DaysAfter = [int]($Request.Body.DaysAfterRenewal ?? 1)
-            if ($DaysAfter -lt 1) { $DaysAfter = 1 }
-            if ($DaysAfter -gt 6) { $DaysAfter = 6 }
+            if ($Provider -eq 'Sherweb') {
+                $Result = Add-SherwebScheduledLicenseRemoval -TenantFilter $TenantFilter -SKU $SKU -Remove ([int]($Request.Body.Remove ?? 1)) -DaysAfterRenewal ([int]($Request.Body.DaysAfterRenewal ?? 1)) -Headers $Headers
+            } else {
+                $RemoveCount = [int]($Request.Body.Remove ?? 1)
+                if ($RemoveCount -lt 1) { $RemoveCount = 1 }
+                # Committed (NCE) subscriptions can only be decreased in the first seven days of a new term,
+                # so the task must run just AFTER the renewal date, never before it. Clamp to 1-6 days so it
+                # always lands inside that window while giving Sherweb a day to process the renewal.
+                $DaysAfter = [int]($Request.Body.DaysAfterRenewal ?? 1)
+                if ($DaysAfter -lt 1) { $DaysAfter = 1 }
+                if ($DaysAfter -gt 6) { $DaysAfter = 6 }
 
-            switch ($Provider) {
-                'Sherweb' {
-                    $Subscription = Get-SherwebCurrentSubscription -TenantFilter $TenantFilter -SKU $SKU | Select-Object -First 1
-                    if (-not $Subscription) { throw "No existing subscription with SKU '$SKU' found." }
-                    $RenewalDate = $Subscription.commitmentTerm.renewalConfiguration.renewalDate
-                    if (-not $RenewalDate) {
-                        throw "The subscription '$($Subscription.productName)' does not have a renewal date, so a decrease cannot be scheduled at renewal."
+                switch ($Provider) {
+                    'Pax8' {
+                        $Subscription = Get-Pax8Subscriptions -TenantFilter $TenantFilter -SKU $SKU | Select-Object -First 1
+                        if (-not $Subscription) { throw "No existing subscription with SKU '$SKU' found." }
+                        # Pax8 committed products expose commitmentTerm.endDate as the renewal boundary; fall back
+                        # to the subscription endDate. Month-to-month subs have neither and can be decreased now.
+                        $RenewalDate = $Subscription.commitmentTerm.endDate ?? $Subscription.endDate
+                        if (-not $RenewalDate) {
+                            throw "The subscription '$($Subscription.productName)' has no commitment/renewal date (likely a month-to-month term), so a decrease cannot be scheduled at renewal. Use the immediate decrease action instead."
+                        }
+                        $ProductName = $Subscription.productName
+                        $ScheduledCommand = 'Invoke-Pax8ScheduledLicenseRemoval'
                     }
-                    $ProductName = $Subscription.productName
-                    $ScheduledCommand = 'Invoke-SherwebScheduledLicenseRemoval'
+                    default { throw "ScheduleRemoval is not supported for provider '$Provider'." }
                 }
-                'Pax8' {
-                    $Subscription = Get-Pax8Subscriptions -TenantFilter $TenantFilter -SKU $SKU | Select-Object -First 1
-                    if (-not $Subscription) { throw "No existing subscription with SKU '$SKU' found." }
-                    # Pax8 committed products expose commitmentTerm.endDate as the renewal boundary; fall back
-                    # to the subscription endDate. Month-to-month subs have neither and can be decreased now.
-                    $RenewalDate = $Subscription.commitmentTerm.endDate ?? $Subscription.endDate
-                    if (-not $RenewalDate) {
-                        throw "The subscription '$($Subscription.productName)' has no commitment/renewal date (likely a month-to-month term), so a decrease cannot be scheduled at renewal. Use the immediate decrease action instead."
-                    }
-                    $ProductName = $Subscription.productName
-                    $ScheduledCommand = 'Invoke-Pax8ScheduledLicenseRemoval'
+                # The renewal date is a calendar date (the first day of the next term); treat it as UTC midnight.
+                $RenewalDay = [datetime]::SpecifyKind(([datetime]$RenewalDate).Date, [System.DateTimeKind]::Utc)
+                $RunAt = $RenewalDay.AddDays($DaysAfter)
+                if ($RunAt -le [datetime]::UtcNow) {
+                    throw "The renewal date ($($RenewalDay.ToString('yyyy-MM-dd'))) plus $DaysAfter day(s) is already in the past. If the subscription renewed less than seven days ago, use the immediate decrease action instead."
                 }
-                default { throw "ScheduleRemoval is not supported for provider '$Provider'." }
-            }
-            # The renewal date is a calendar date (the first day of the next term); treat it as UTC midnight.
-            $RenewalDay = [datetime]::SpecifyKind(([datetime]$RenewalDate).Date, [System.DateTimeKind]::Utc)
-            $RunAt = $RenewalDay.AddDays($DaysAfter)
-            if ($RunAt -le [datetime]::UtcNow) {
-                throw "The renewal date ($($RenewalDay.ToString('yyyy-MM-dd'))) plus $DaysAfter day(s) is already in the past. If the subscription renewed less than seven days ago, use the immediate decrease action instead."
-            }
 
-            $TaskBody = [pscustomobject]@{
-                TenantFilter  = $TenantFilter
-                Name          = "Decrease $Provider License at Renewal: $ProductName (-$RemoveCount)"
-                Command       = @{
-                    value = $ScheduledCommand
-                    label = $ScheduledCommand
+                $TaskBody = [pscustomobject]@{
+                    TenantFilter  = $TenantFilter
+                    Name          = "Decrease $Provider License at Renewal: $ProductName (-$RemoveCount)"
+                    Command       = @{
+                        value = $ScheduledCommand
+                        label = $ScheduledCommand
+                    }
+                    Parameters    = [pscustomobject]@{
+                        SKU    = $SKU
+                        Remove = $RemoveCount
+                    }
+                    ScheduledTime = [int64]([datetimeoffset]$RunAt).ToUnixTimeSeconds()
                 }
-                Parameters    = [pscustomobject]@{
-                    SKU    = $SKU
-                    Remove = $RemoveCount
-                }
-                ScheduledTime = [int64]([datetimeoffset]$RunAt).ToUnixTimeSeconds()
+                $null = Add-CIPPScheduledTask -Task $TaskBody -hidden $false -Headers $Headers
+                $Result = "Scheduled a decrease of $RemoveCount license(s) for '$ProductName' on $($RunAt.ToString('yyyy-MM-dd HH:mm')) UTC, $DaysAfter day(s) after the renewal date of $($RenewalDay.ToString('yyyy-MM-dd')). Committed subscriptions can only be decreased in the first seven days of a new term, so the task runs just after renewal rather than before it. The decrease only executes if at least $RemoveCount license(s) are unassigned at that time."
             }
-            $null = Add-CIPPScheduledTask -Task $TaskBody -hidden $false -Headers $Headers
-            $Result = "Scheduled a decrease of $RemoveCount license(s) for '$ProductName' on $($RunAt.ToString('yyyy-MM-dd HH:mm')) UTC, $DaysAfter day(s) after the renewal date of $($RenewalDay.ToString('yyyy-MM-dd')). Committed subscriptions can only be decreased in the first seven days of a new term, so the task runs just after renewal rather than before it. The decrease only executes if at least $RemoveCount license(s) are unassigned at that time."
+        } else {
+            Write-LogMessage -headers $Headers -API $APIName -tenant $TenantFilter -message "Executed $Provider license action '$Action' for $LogTarget" -Sev 'Info'
         }
         $StatusCode = [HttpStatusCode]::OK
     } catch {
         $Result = "Failed to execute license change. Error: $_"
+        Write-LogMessage -headers $Headers -API $APIName -tenant $TenantFilter -message $Result -Sev 'Error' -LogData (Get-CippException -Exception $_)
         $StatusCode = [HttpStatusCode]::InternalServerError
     }
 
