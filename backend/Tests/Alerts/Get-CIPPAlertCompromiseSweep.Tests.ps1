@@ -7,6 +7,7 @@ BeforeAll {
     function Write-LogMessage { param($API, $tenant, $message, $sev, $LogData) $script:Logs.Add("[$sev] $message") }
     function Write-AlertTrace { param($cmdletName, $tenantFilter, $data, [switch]$Append) $data }
     function Get-CippException { param($Exception) [pscustomobject]@{ NormalizedError = $Exception.Exception.Message } }
+    function Get-CIPPBreakGlassAccounts { param($TenantFilter) $script:BreakGlass }
     function Get-CIPPIPAllowBlockList { param($TenantFilter) $script:Trusted | ForEach-Object { [pscustomobject]@{ Ip = $_ } } }
     function Resolve-CIPPIPAllowBlockList { param($IPAddress, $Entries) @{ State = $(if ($script:Trusted -contains $IPAddress) { 'Trusted' } else { 'None' }) } }
 
@@ -40,6 +41,7 @@ Describe 'Get-CIPPAlertCompromiseSweep' {
         $script:Trusted = @()
         $script:DeviceCode = @(); $script:Failures = @(); $script:Registrations = @(); $script:Successes = @()
         $script:Users = @{}; $script:PriorSignIns = @{}; $script:Baseline = @{}
+        $script:BreakGlass = @()
     }
 
     Context 'Device code' {
@@ -133,6 +135,11 @@ Describe 'Get-CIPPAlertCompromiseSweep' {
             @(Get-CIPPAlertCompromiseSweep -TenantFilter 't').Count | Should -Be 0
             $script:PriorSignIns['u1'] = @()
             $script:Users['u1'].createdDateTime = (Get-Date).ToUniversalTime().AddDays(-3).ToString('o')
+            @(Get-CIPPAlertCompromiseSweep -TenantFilter 't').Count | Should -Be 0
+        }
+
+        It 'leaves registered break-glass accounts to the BreakGlassActivity alert' {
+            $script:BreakGlass = @([pscustomobject]@{ PartitionKey = 't1'; RowKey = 'U1' })
             @(Get-CIPPAlertCompromiseSweep -TenantFilter 't').Count | Should -Be 0
         }
     }

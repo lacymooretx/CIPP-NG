@@ -3,6 +3,15 @@
   "areas": ["Identity", "Email", "Endpoint", "Teams & SharePoint", "Tenant", "Security", "Alerts", "Integrations", "Platform"],
   "entries": [
     {
+      "id": "break-glass-planned-work",
+      "date": "2026-12-14",
+      "title": "Planned break-glass work no longer raises alerts",
+      "area": "Alerts",
+      "summary": "Enrolling FIDO2 keys, test sign-ins and removing old sign-in methods on a break-glass account are recorded in the CIPP log (and on the work ticket) instead of being ticketed, when they are done through CIPP or inside a declared maintenance window. Anything outside that pattern still alerts, and the compromise sweep no longer double-reports break-glass accounts.",
+      "path": "/identity/administration/break-glass",
+      "ref": "CW 62217 / 62219"
+    },
+    {
       "id": "connection-filter-unapproved-alert",
       "date": "2026-12-02",
       "title": "Alert for unapproved IP allow list entries",

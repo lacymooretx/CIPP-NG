@@ -15,7 +15,8 @@ function Get-CIPPAlertCompromiseSweep {
                         stuffing - the pattern seen against bryan@aspendora.com on 2026-10-01).
           DormantMfa  - an MFA method registered on an account with no interactive sign-in in the
                         preceding N days: the "take over an unused account and register my own
-                        authenticator" step.
+                        authenticator" step. Registered break-glass accounts are left to the
+                        BreakGlassActivity alert, which pages on any unplanned change to them.
 
         Spray and BruteForce rows are escalated when the same IP / account also has a SUCCESSFUL
         sign-in in the window - that is the difference between noise and a compromise.
@@ -177,9 +178,15 @@ function Get-CIPPAlertCompromiseSweep {
         try {
             $Uri = "https://graph.microsoft.com/v1.0/auditLogs/directoryAudits?`$filter=activityDateTime ge $Cutoff and (activityDisplayName eq 'User registered security info' or activityDisplayName eq 'Admin registered security info')&`$top=100"
             $Registrations = @(New-CIPPGraphReadWithAppFallback -uri $Uri -tenantid $TenantFilter -noPagination $true -ErrorAction Stop)
+            # Break-glass accounts are dormant by design; the BreakGlassActivity alert judges every method change on them.
+            $BreakGlassIds = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+            if ($Registrations.Count -gt 0) {
+                foreach ($Account in @(Get-CIPPBreakGlassAccounts -TenantFilter $TenantFilter)) { [void]$BreakGlassIds.Add([string]$Account.RowKey) }
+            }
             foreach ($Reg in $Registrations) {
                 $Target = @($Reg.targetResources | Where-Object { $_.type -eq 'User' }) | Select-Object -First 1
                 if (-not $Target.id) { continue }
+                if ($BreakGlassIds.Contains([string]$Target.id)) { continue }
                 $User = New-GraphGetRequest -uri "https://graph.microsoft.com/v1.0/users/$($Target.id)?`$select=id,userPrincipalName,createdDateTime" -tenantid $TenantFilter -noPagination $true -ErrorAction SilentlyContinue
                 # A brand-new account registering MFA is onboarding, not a takeover.
                 if ($User.createdDateTime -and ([datetime]$User.createdDateTime) -gt $Now.AddDays(-$DormantDays)) { continue }

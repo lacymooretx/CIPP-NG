@@ -19,7 +19,15 @@ function Get-CIPPAlertBreakGlassActivity {
         Entra logs late are still caught; Write-AlertTrace -Append de-duplicates by event, so an event
         notifies once however many runs see it. Sign-in logs need Entra ID P1; without it the sign-in part
         is skipped with a logged warning and the directory checks still run.
-        Aspendora fork addition (Vikunja CIPP-3).
+
+        Our own planned work is documented, not ticketed (Get-CIPPBreakGlassPlannedReason decides): method
+        changes made by our CIPP app, passkey/FIDO2 registration by the account, and - inside a maintenance
+        window declared with ExecBreakGlassAccounts Action=SetMaintenance - sign-ins to the security-info apps
+        from the window's IPs and any method change the account makes itself. Planned events are written to the
+        CIPP log and, when the window names a ConnectWise ticket, noted on that ticket. Once planned method work
+        is over (no window open), the account's methods are re-checked and anything but password, FIDO2 or
+        Windows Hello left on it raises MethodLeftAfterPlannedWork.
+        Aspendora fork addition (Vikunja CIPP-3; planned-work handling 2026-12-13).
     .FUNCTIONALITY
         Entrypoint
     #>
@@ -50,7 +58,16 @@ function Get-CIPPAlertBreakGlassActivity {
         return "$($Utc.ToString('yyyy-MM-dd HH:mm')) UTC"
     }
 
+    $Windows = @(try { Get-CIPPBreakGlassMaintenance -TenantFilter $TenantFilter -Days 2 } catch { Write-LogMessage -API 'Alerts' -tenant $TenantFilter -message "Break-glass activity: could not read maintenance windows: $($_.Exception.Message)" -sev Warning })
+    $IPListEntries = @(try { Get-CIPPIPAllowBlockList -TenantFilter $TenantFilter } catch { Write-LogMessage -API 'Alerts' -tenant $TenantFilter -message "Break-glass activity: could not read CIPP's trusted-IP list: $($_.Exception.Message)" -sev Warning })
+    $IsTrustedIp = {
+        param($Ip)
+        $IPListEntries.Count -gt 0 -and [bool]$Ip -and (Resolve-CIPPIPAllowBlockList -IPAddress $Ip -Entries $IPListEntries).State -eq 'Trusted'
+    }
+    $NowUtc = (Get-Date).ToUniversalTime()
+
     $Rows = [System.Collections.Generic.List[object]]::new()
+    $Planned = [System.Collections.Generic.List[object]]::new()
     $SignInsAvailable = $true
     foreach ($Account in $Accounts) {
         $UserId = [string]$Account.RowKey
@@ -76,8 +93,13 @@ function Get-CIPPAlertBreakGlassActivity {
         if ($SignInsAvailable) {
             try {
                 $Filter = "userId eq '$UserId' and createdDateTime ge $Cutoff and (signInEventTypes/any(t: t eq 'interactiveUser' or t eq 'nonInteractiveUser'))"
-                $SignIns = @(New-GraphGetRequest -uri "https://graph.microsoft.com/beta/auditLogs/signIns?`$filter=$Filter&`$select=id,createdDateTime,userPrincipalName,appDisplayName,ipAddress,location,status,signInEventTypes,clientAppUsed&`$top=100" -tenantid $TenantFilter -ErrorAction Stop | Where-Object { $_.id })
+                $SignIns = @(New-GraphGetRequest -uri "https://graph.microsoft.com/beta/auditLogs/signIns?`$filter=$Filter&`$select=id,createdDateTime,userPrincipalName,appId,appDisplayName,ipAddress,location,status,signInEventTypes,clientAppUsed&`$top=100" -tenantid $TenantFilter -ErrorAction Stop | Where-Object { $_.id })
                 foreach ($S in $SignIns) {
+                    $Why = Get-CIPPBreakGlassPlannedReason -Kind SignIn -Record $S -UserId $UserId -Windows $Windows -IsTrustedIp $IsTrustedIp
+                    if ($Why) {
+                        $Planned.Add([pscustomobject]@{ Id = "SignIn|$($S.id)"; Account = $Label; UserId = $UserId; When = & $When $S.createdDateTime; Event = "Sign-in $(if ([int]$S.status.errorCode -eq 0) { 'succeeded' } else { "interrupted/failed ($($S.status.errorCode))" })"; Reason = $Why.Reason; Category = $Why.Category; WindowId = $Why.WindowId; TicketId = $Why.TicketId })
+                        continue
+                    }
                     $Ok = [int]$S.status.errorCode -eq 0
                     $Where = @($S.location.city, $S.location.countryOrRegion) | Where-Object { $_ }
                     $Detail = "from $($S.ipAddress)$(if ($Where) { " ($($Where -join ', '))" }) to $($S.appDisplayName)"
@@ -108,35 +130,99 @@ function Get-CIPPAlertBreakGlassActivity {
             }
         }
 
-        # Directory changes targeting the account, or made by it.
+        # Directory changes targeting the account, or made by it. Collected first so companion events can be paired.
+        $Audits = [System.Collections.Generic.List[object]]::new()
+        $AuditIds = [System.Collections.Generic.HashSet[string]]::new()
+        $AuditsComplete = $true
         foreach ($AuditFilter in @("targetResources/any(t: t/id eq '$UserId')", "initiatedBy/user/id eq '$UserId'")) {
             try {
-                $Audits = @(New-GraphGetRequest -uri "https://graph.microsoft.com/v1.0/auditLogs/directoryAudits?`$filter=activityDateTime ge $Cutoff and $AuditFilter&`$top=100" -tenantid $TenantFilter -ErrorAction Stop | Where-Object { $_.id })
-                foreach ($A in $Audits) {
-                    # Exchange Online's directory sync ("Microsoft Substrate Management") logs routine 'Update user'
-                    # events that change nothing but TargetId.UserType. Skip exactly those; any other property counts.
-                    $Changed = @($A.targetResources | Where-Object { $_.id -eq $UserId } | ForEach-Object { $_.modifiedProperties } | Where-Object { $_.displayName -notin @('Included Updated Properties', 'TargetId.UserType') })
-                    if ($A.activityDisplayName -eq 'Update user' -and $A.initiatedBy.app.displayName -eq 'Microsoft Substrate Management' -and $Changed.Count -eq 0) { continue }
-                    $Actor = $A.initiatedBy.user.userPrincipalName ?? $A.initiatedBy.app.displayName ?? 'unknown'
-                    $ByAccount = [string]$A.initiatedBy.user.id -eq $UserId
+                foreach ($A in @(New-GraphGetRequest -uri "https://graph.microsoft.com/v1.0/auditLogs/directoryAudits?`$filter=activityDateTime ge $Cutoff and $AuditFilter&`$top=100" -tenantid $TenantFilter -ErrorAction Stop)) {
+                    if ($A.id -and $AuditIds.Add([string]$A.id)) { $Audits.Add($A) }
+                }
+            } catch {
+                $AuditsComplete = $false
+                Write-LogMessage -API 'Alerts' -tenant $TenantFilter -message "Break-glass activity: directory audit check failed for $($Label): $((Get-CippException -Exception $_).NormalizedError)" -sev Warning
+            }
+        }
+        $PlannedMethodWork = $false
+        foreach ($A in $Audits) {
+            # Exchange Online's directory sync ("Microsoft Substrate Management") logs routine 'Update user'
+            # events that change nothing but TargetId.UserType. Skip exactly those; any other property counts.
+            $Changed = @($A.targetResources | Where-Object { $_.id -eq $UserId } | ForEach-Object { $_.modifiedProperties } | Where-Object { $_.displayName -notin @('Included Updated Properties', 'TargetId.UserType') })
+            if ($A.activityDisplayName -eq 'Update user' -and $A.initiatedBy.app.displayName -eq 'Microsoft Substrate Management' -and $Changed.Count -eq 0) { continue }
+            $Actor = $A.initiatedBy.user.userPrincipalName ?? $A.initiatedBy.app.displayName ?? 'unknown'
+            $Why = Get-CIPPBreakGlassPlannedReason -Kind Audit -Record $A -UserId $UserId -Windows $Windows -IsTrustedIp $IsTrustedIp -Neighbours $Audits
+            if ($Why) {
+                if ($Why.Category -eq 'Method') { $PlannedMethodWork = $true }
+                $Planned.Add([pscustomobject]@{ Id = "Audit|$($A.id)"; Account = $Label; UserId = $UserId; When = & $When $A.activityDateTime; Event = "'$($A.activityDisplayName)' by $Actor ($($A.result))"; Reason = $Why.Reason; Category = $Why.Category; WindowId = $Why.WindowId; TicketId = $Why.TicketId })
+                continue
+            }
+            $ByAccount = [string]$A.initiatedBy.user.id -eq $UserId
+            $Rows.Add([pscustomobject]@{
+                    Id       = "Audit|$($A.id)"
+                    Severity = 'High'
+                    Type     = 'DirectoryChange'
+                    Account  = $Label
+                    When     = & $When $A.activityDateTime
+                    Actor    = $Actor
+                    Result   = $A.result
+                    Message  = if ($ByAccount) {
+                        "Break-glass account $Label performed '$($A.activityDisplayName)' ($($A.result)). Confirm this is a known emergency."
+                    } else {
+                        "'$($A.activityDisplayName)' was done TO break-glass account $Label by $Actor ($($A.result)). Changes to the emergency account must be planned; if this wasn't, check the account's credentials, roles and Conditional Access exclusions now."
+                    }
+                })
+        }
+
+        # Planned method work is over (no window open now): only phishing-resistant methods may be left.
+        $WindowOpen = @($Windows | Where-Object { ($_.UserId -eq '*' -or [string]$_.UserId -eq $UserId) -and ([datetimeoffset]$_.StartUtc).UtcDateTime -le $NowUtc -and $NowUtc -le ([datetimeoffset]$_.EndUtc).UtcDateTime }).Count -gt 0
+        if ($PlannedMethodWork -and $AuditsComplete -and -not $WindowOpen) {
+            try {
+                $Methods = @(New-GraphGetRequest -uri "https://graph.microsoft.com/v1.0/users/$UserId/authentication/methods" -tenantid $TenantFilter -AsApp $true -ErrorAction Stop)
+                foreach ($M in $Methods) {
+                    $Type = ([string]$M.'@odata.type') -replace '^#microsoft\.graph\.', ''
+                    if ($Type -in @('passwordAuthenticationMethod', 'fido2AuthenticationMethod', 'windowsHelloForBusinessAuthenticationMethod')) { continue }
                     $Rows.Add([pscustomobject]@{
-                            Id       = "Audit|$($A.id)"
+                            Id       = "LeftoverMethod|$UserId|$($M.id)"
                             Severity = 'High'
-                            Type     = 'DirectoryChange'
+                            Type     = 'MethodLeftAfterPlannedWork'
                             Account  = $Label
-                            When     = & $When $A.activityDateTime
-                            Actor    = $Actor
-                            Result   = $A.result
-                            Message  = if ($ByAccount) {
-                                "Break-glass account $Label performed '$($A.activityDisplayName)' ($($A.result)). Confirm this is a known emergency."
-                            } else {
-                                "'$($A.activityDisplayName)' was done TO break-glass account $Label by $Actor ($($A.result)). Changes to the emergency account must be planned; if this wasn't, check the account's credentials, roles and Conditional Access exclusions now."
-                            }
+                            When     = ''
+                            Message  = "Planned work on break-glass account $Label has finished but it still has a $Type method. A break-glass account should hold only its password and FIDO2 keys: remove the method (or confirm why it must stay)."
                         })
                 }
             } catch {
-                Write-LogMessage -API 'Alerts' -tenant $TenantFilter -message "Break-glass activity: directory audit check failed for $($Label): $((Get-CippException -Exception $_).NormalizedError)" -sev Warning
+                Write-LogMessage -API 'Alerts' -tenant $TenantFilter -message "Break-glass activity: could not re-check methods on $($Label) after planned work: $((Get-CippException -Exception $_).NormalizedError)" -sev Warning
             }
+        }
+    }
+
+    # Planned work: documented once per event (own dedup stream), never returned as an alert.
+    if ($Planned.Count -gt 0) {
+        $NewPlanned = @(Write-AlertTrace -cmdletName 'Get-CIPPAlertBreakGlassActivityPlanned' -tenantFilter $TenantFilter -data @($Planned) -Append | Where-Object { $_ })
+        if ($NewPlanned.Count -gt 0) {
+            $Summary = @($NewPlanned | ForEach-Object { "$($_.When)  $($_.Account): $($_.Event) - $($_.Reason)" }) -join "`n"
+            Write-LogMessage -API 'BreakGlass' -tenant $TenantFilter -message "Planned break-glass activity documented, not ticketed ($($NewPlanned.Count) events)" -sev Info -LogData @($NewPlanned)
+            $TicketGroups = @($NewPlanned | Where-Object { $_.TicketId -match '^\d+$' } | Group-Object TicketId)
+            $CompanyId = 0
+            if ($TicketGroups.Count -gt 0) {
+                try {
+                    # The tenant's ConnectWise company, so a mistyped ticket number cannot put notes on another client's ticket.
+                    $MappingTable = Get-CIPPTable -TableName CippMapping
+                    $TenantId = (Get-Tenants -TenantFilter $TenantFilter).customerId
+                    $CompanyId = [int](@(Get-CIPPAzDataTableEntity @MappingTable -Filter "PartitionKey eq 'ConnectWiseMapping' and RowKey eq '$TenantId'").IntegrationId | Select-Object -Last 1)
+                } catch { $CompanyId = 0 }
+            }
+            foreach ($Group in $TicketGroups) {
+                try {
+                    if ($CompanyId -le 0) { throw 'the tenant has no ConnectWise company mapping' }
+                    $Note = Add-ConnectWiseTicketNote -TicketId ([int]$Group.Name) -ExpectedCompanyId $CompanyId -Text "CIPP recorded this planned break-glass activity inside the declared maintenance window and did not open an alert ticket:`n`n$(@($Group.Group | ForEach-Object { "$($_.When)  $($_.Account): $($_.Event) - $($_.Reason)" }) -join "`n")"
+                    if (-not $Note.Success) { Write-LogMessage -API 'BreakGlass' -tenant $TenantFilter -message "Could not note planned break-glass activity on ticket $($Group.Name): $($Note.Message)" -sev Warning }
+                } catch {
+                    Write-LogMessage -API 'BreakGlass' -tenant $TenantFilter -message "Could not note planned break-glass activity on ticket $($Group.Name): $($_.Exception.Message)" -sev Warning
+                }
+            }
+            Write-Information $Summary
         }
     }
 
