@@ -98,4 +98,39 @@ Describe 'Get-CIPPAuditActorClass - service principal allowlist (Vikunja MSP-3)'
     It 'still classes the CIPP app as CIPP when it is also on the allowlist' {
         (Get-CIPPAuditActorClass -Record (New-Rec 'ServicePrincipal_x' -UserType 5 -Extra @{ AppId = $script:CippApp }) -CippAppId $script:CippApp -AllowedAppIds @($script:CippApp)).Class | Should -Be 'CIPP'
     }
+
+    Context 'Exchange app-only actors and trusted vendors' {
+        BeforeAll {
+            $script:Avanan = '5f1e63f8-2f48-4458-aec8-9d2dee8e4f01'
+            $script:Vendors = @{ $script:Avanan = @{ Name = 'Avanan'; SenderDomains = @('cloud-sec-av.com') } }
+        }
+
+        It 'classes an Exchange ORG backslash app-id actor as App, not Tenant' {
+            (Get-CIPPAuditActorClass -Record (New-Rec '3ENDT.onmicrosoft.com\6f1c2a4e-1b0e-4f6e-9a55-0d6a3f1e2b7c') -MspTenantIds @($script:Msp)).Class | Should -Be 'App'
+        }
+
+        It 'classes the Avanan app as TrustedVendor and returns its definition' {
+            $R = Get-CIPPAuditActorClass -Record (New-Rec "3ENDT.onmicrosoft.com\$($script:Avanan.ToUpper())") -MspTenantIds @($script:Msp) -TrustedVendorApps $script:Vendors
+            $R.Class | Should -Be 'TrustedVendor'
+            $R.IsMsp | Should -BeFalse
+            $R.Vendor.Name | Should -Be 'Avanan'
+            $R.Detail | Should -Match 'Avanan application'
+        }
+
+        It 'matches the vendor on the app id of a ServicePrincipal_ actor too' {
+            (Get-CIPPAuditActorClass -Record (New-Rec 'ServicePrincipal_b93afada-0000-4000-8000-000000000000' -UserType 5 -Extra @{ AppId = $script:Avanan }) -TrustedVendorApps $script:Vendors).Class | Should -Be 'TrustedVendor'
+        }
+
+        It 'does not trust a user whose name merely contains the vendor app id' {
+            (Get-CIPPAuditActorClass -Record (New-Rec "$($script:Avanan)@contoso.com" -UserType 0) -TrustedVendorApps $script:Vendors).Class | Should -Be 'Tenant'
+        }
+
+        It 'classes CIPP acting app-only through Exchange as CIPP' {
+            (Get-CIPPAuditActorClass -Record (New-Rec "contoso.onmicrosoft.com\$script:CippApp") -CippAppId $script:CippApp).Class | Should -Be 'CIPP'
+        }
+
+        It 'leaves a GDAP partner actor alone' {
+            (Get-CIPPAuditActorClass -Record (New-Rec "contoso.onmicrosoft.com\tenant: $script:Msp, object: $script:Avanan") -MspTenantIds @($script:Msp) -TrustedVendorApps $script:Vendors).Class | Should -Be 'MSP'
+        }
+    }
 }

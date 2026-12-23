@@ -412,6 +412,15 @@ Describe 'Invoke-CippWebhookProcessing' {
             Should -Invoke Send-CIPPAlert -Times 0 -Exactly -ParameterFilter { $Type -eq 'psa' }
         }
 
+        It 'opens no PSA ticket for a trusted vendor''s routine change' {
+            Mock -CommandName Get-CIPPAuditTicketReference -MockWith { $null }
+            $script:PsaData | Add-Member -NotePropertyName CIPPActorClass -NotePropertyValue 'TrustedVendor' -Force
+
+            Invoke-CippWebhookProcessing -TenantFilter 'contoso.com' -Data $script:PsaData -CIPPURL 'https://cipp.invalid'
+
+            Should -Invoke Send-CIPPAlert -Times 0 -Exactly -ParameterFilter { $Type -eq 'psa' }
+        }
+
         It 'still emails an allowlisted application change when the rule asks for email' {
             Mock -CommandName Get-CIPPAuditTicketReference -MockWith { $null }
             $script:PsaData.CIPPAction = (ConvertTo-Json -Compress -InputObject @(@{ label = 'PSA'; value = 'generatePSA' }, @{ label = 'Mail'; value = 'generatemail' }))

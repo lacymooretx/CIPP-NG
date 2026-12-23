@@ -343,8 +343,9 @@ function Invoke-CippWebhookProcessing {
                 }
                 # Our own allowlisted automation (CIPP_AUDIT_APP_ALLOWLIST, Vikunja MSP-3) opens no ticket. The email and
                 # webhook actions still run, and a rule can drop those too with CIPPActorClass not equal to AllowedApp.
-                if ([string]$Data.CIPPActorClass -eq 'AllowedApp') {
-                    Write-LogMessage -API 'Webhook Alerts' -tenant $TenantFilter -message "No PSA ticket for '$($GeneratePSA.title)': the actor is an allowlisted application ($($Data.CIPPActorDetail))." -sev Info
+                # A trusted vendor's routine change (TrustedVendor, Get-CIPPTrustedVendorChangeReview) opens none either.
+                if ([string]$Data.CIPPActorClass -in @('AllowedApp', 'TrustedVendor')) {
+                    Write-LogMessage -API 'Webhook Alerts' -tenant $TenantFilter -message "No PSA ticket for '$($GeneratePSA.title)': the actor is a $(if ($Data.CIPPActorClass -eq 'TrustedVendor') { 'trusted vendor making a routine change' } else { 'allowlisted application' }) ($($Data.CIPPActorDetail))." -sev Info
                 } else {
                     Send-CIPPAlert @CIPPAlert
                 }

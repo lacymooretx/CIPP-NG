@@ -60,7 +60,15 @@ ScheduledTask in the same shape as the live CompromiseSweep task:
 **Engine changes**
 
 - `Test-CIPPAuditLogRules` stamps three fields on every record:
-  - `CIPPActorClass`: MSP, CIPP, Microsoft, OtherPartner, AllowedApp, App or Tenant. Computed by `Get-CIPPAuditActorClass`. AllowedApp is a service principal listed in the `CIPP_AUDIT_APP_ALLOWLIST` app setting (app ids or object ids); its alerts open no PSA ticket (Vikunja MSP-3).
+  - `CIPPActorClass`: MSP, CIPP, Microsoft, OtherPartner, AllowedApp, TrustedVendor, App or Tenant. Computed by `Get-CIPPAuditActorClass`. AllowedApp is a service principal listed in the `CIPP_AUDIT_APP_ALLOWLIST` app setting (app ids or object ids); its alerts open no PSA ticket (Vikunja MSP-3).
+  - **TrustedVendor** (2026-12-23, CW 62453-62455): a security vendor's app, matched on app id only, so it covers every tenant. The list is `$TrustedVendorApps` in `Test-CIPPAuditLogRules`. Today it holds one vendor, Avanan: app `5f1e63f8-2f48-4458-aec8-9d2dee8e4f01` ("AVANAN Cloud Security Platform - Emails V2", owner tenant `5c37d5b5-54f7-46e7-bc09-2eaa1ef1b541`), sender domain `cloud-sec-av.com`. The class is kept only when `Get-CIPPTrustedVendorChangeReview` finds the change routine:
+    - `Set-HostedConnectionFilterPolicy` that sets only `IPAllowList`. The new list must keep every `IPAllowListAdd` (SMTP2GO) entry of the ConnectionFilterIPAllowListAdd standard and hold nothing outside its `IPAllowListAdd` + `ApprovedEntries`.
+    - `New/Set-TenantAllowBlockListSpoofItems`: a block, or an allow whose `SendingInfrastructure` is all vendor domains.
+    - `New-TenantAllowBlockListItems`: a block, or a Sender/Url allow for vendor domains only.
+
+    Anything else from the vendor, including removing an SMTP2GO entry, adding an unapproved IP, a foreign allow, another setting or another cmdlet, is reclassed **App**. `CIPPActorDetail` then reads "Trusted vendor Avanan application ..., but <reasons>", and the alert tickets as before. A routine TrustedVendor change opens no PSA ticket (`Invoke-CIPPWebhookProcessing`), and the three email-security presets also exclude `CIPPActorClass ne TrustedVendor`.
+  - To trust another vendor, add its app id there with its sender domains. If a new Avanan range must be accepted, approve it first in the SMTP2GO template's "Other approved entries".
+  - Exchange writes app-only actors as `<customer>.onmicrosoft.com\<app id>`. These were classed Tenant until 2026-12-23. They are now App (or CIPP, AllowedApp or TrustedVendor when the app id matches).
   - `CIPPActorIsMSP`: `True` or `False`.
   - `CIPPActorDetail`.
 - How the classifier decides:

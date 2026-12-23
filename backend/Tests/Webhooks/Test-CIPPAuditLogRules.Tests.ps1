@@ -49,6 +49,8 @@ BeforeAll {
             'Authentication/ConvertTo-CIPPIPRange.ps1'
             'BEC/ConvertTo-CIPPBecHostAddress.ps1'
             'Webhooks/Get-CIPPAuditActorClass.ps1'
+            'Webhooks/Get-CIPPTrustedVendorChangeReview.ps1'
+            'Standards/Get-CIPPConnectionFilterAllowListReview.ps1'
             'Tools/ConvertTo-CIPPScriptBlockValue.ps1'
             'Webhooks/Get-CIPPAuditLogRuleSet.ps1'
             'Get-CIPPTextReplacement.ps1'
@@ -214,6 +216,44 @@ Describe 'Test-CIPPAuditLogRules record shaping' {
         Mock -CommandName Get-CIPPTestData -MockWith { @() }
         Mock -CommandName New-GraphBulkRequest -MockWith { @() }
         Mock -CommandName New-GraphGetRequest -MockWith { @() }
+    }
+
+    Context 'a trusted vendor app (Avanan)' {
+        BeforeAll {
+            if (-not (Get-Command Get-CIPPStandards -ErrorAction SilentlyContinue)) { function script:Get-CIPPStandards { param($TenantFilter) } }
+        }
+        BeforeEach {
+            Mock -CommandName Test-CIPPConditionFilter -MockWith { '$true' }
+            Mock -CommandName Get-CIPPStandards -MockWith { @() }
+        }
+
+        It 'keeps TrustedVendor for a routine change: <Name>' -ForEach @(
+            @{ Name = 'spoof allow for Avanan infrastructure'; Infra = 'us-internal.cloud-sec-av.com'; Expected = 'TrustedVendor' }
+            @{ Name = 'spoof allow for someone else'; Infra = 'mail.attacker.example'; Expected = 'App' }
+        ) {
+            $Row = New-AuditRow -Id 'rec-av' -Operation 'New-TenantAllowBlockListSpoofItems'
+            $Row.auditData | Add-Member -NotePropertyName UserId -NotePropertyValue '3ENDT.onmicrosoft.com\5f1e63f8-2f48-4458-aec8-9d2dee8e4f01'
+            $Row.auditData.parameters = @(
+                [pscustomobject]@{ Name = 'SpoofType'; Value = 'External' }
+                [pscustomobject]@{ Name = 'SpoofedUser'; Value = '*' }
+                [pscustomobject]@{ Name = 'SendingInfrastructure'; Value = $Infra }
+                [pscustomobject]@{ Name = 'Action'; Value = 'Allow' }
+                [pscustomobject]@{ Name = 'Identity'; Value = 'Default' }
+            )
+            $Data = @((Test-CIPPAuditLogRules -TenantFilter 'contoso.com' -Rows @($Row)).DataToProcess)[0]
+            $Data.CIPPActorClass | Should -Be $Expected
+            $Data.CIPPActorIsMSP | Should -Be 'False'
+            if ($Expected -eq 'App') { $Data.CIPPActorDetail | Should -Match 'Trusted vendor Avanan application .*, but it allows spoofing from infrastructure that is not Avanan''s: mail\.attacker\.example' }
+        }
+
+        It 'alerts as App when the vendor removes the SMTP2GO entries and no standard can vouch for the list' {
+            $Row = New-AuditRow -Id 'rec-av2' -Operation 'Set-HostedConnectionFilterPolicy'
+            $Row.auditData | Add-Member -NotePropertyName UserId -NotePropertyValue '3ENDT.onmicrosoft.com\5f1e63f8-2f48-4458-aec8-9d2dee8e4f01'
+            $Row.auditData.parameters = @([pscustomobject]@{ Name = 'IPAllowList'; Value = '18.97.17.224/28' })
+            $Data = @((Test-CIPPAuditLogRules -TenantFilter 'contoso.com' -Rows @($Row)).DataToProcess)[0]
+            $Data.CIPPActorClass | Should -Be 'App'
+            $Data.CIPPActorDetail | Should -Match 'no connection filter allow list standard'
+        }
     }
 
     Context 'a record that matches a rule' {

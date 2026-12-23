@@ -23,7 +23,11 @@ function Get-CIPPAuditActorClass {
                        app ids or service principal object ids, comma separated). Known automation of our own, such as
                        the role churn behind the 2026-10-18 storm (Vikunja MSP-3). Not IsMsp, so rules that exclude the
                        MSP are unchanged; Invoke-CIPPWebhookProcessing opens no PSA ticket for it.
-          App          Any other application / service principal acting in the tenant.
+          TrustedVendor A security vendor's application acting in the tenant, matched on app id only (TrustedVendorApps,
+                       e.g. Avanan). Test-CIPPAuditLogRules keeps the class only for changes that
+                       Get-CIPPTrustedVendorChangeReview finds routine, and reclasses anything else as App.
+          App          Any other application / service principal acting in the tenant. Exchange writes an app-only
+                       actor as '<customer>.onmicrosoft.com\<app id>'.
           Tenant       Everything else: an account of the customer tenant itself.
 
         MSP tenant ids are the CIPP partner tenant ($env:TenantID) plus any listed in the optional CIPP_MSP_TENANT_IDS
@@ -41,6 +45,9 @@ function Get-CIPPAuditActorClass {
         Hashtable keyed by partner user object id (Get-CIPPPartnerUserLookup).
     .PARAMETER AllowedAppIds
         App ids or service principal object ids classed as AllowedApp instead of App.
+    .PARAMETER TrustedVendorApps
+        Hashtable keyed by vendor app id (lower case). The value is the vendor's name, or a hashtable with a Name key
+        (and whatever Get-CIPPTrustedVendorChangeReview reads). Classed TrustedVendor; the value is returned as Vendor.
     .FUNCTIONALITY
         Internal
     #>
@@ -51,7 +58,8 @@ function Get-CIPPAuditActorClass {
         [string[]]$MspTenantIds = @(),
         [string]$CippAppId,
         [hashtable]$PartnerUserLookup = @{},
-        [string[]]$AllowedAppIds = @()
+        [string[]]$AllowedAppIds = @(),
+        [hashtable]$TrustedVendorApps = @{}
     )
 
     $MspIds = @($MspTenantIds | Where-Object { $_ } | ForEach-Object { ([string]$_).Trim().ToLowerInvariant() })
@@ -59,9 +67,11 @@ function Get-CIPPAuditActorClass {
     $UserId = [string]$Record.UserId
     $UserKey = [string]$Record.UserKey
     $Result = {
-        param($Class, $Detail)
-        [pscustomobject]@{ Class = $Class; IsMsp = ($Class -in @('MSP', 'CIPP')); Detail = $Detail }
+        param($Class, $Detail, $Vendor)
+        [pscustomobject]@{ Class = $Class; IsMsp = ($Class -in @('MSP', 'CIPP')); Detail = $Detail; Vendor = $Vendor }
     }
+    $ExoAppMatch = [regex]::Match($UserId, '^[^\\]+\\(?<App>[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$')
+    $ExoAppId = if ($ExoAppMatch.Success) { $ExoAppMatch.Groups['App'].Value.ToLowerInvariant() }
     $IsMspTenant = {
         param($TenantId)
         if ($MspIds.Count -eq 0) { return $true }
@@ -70,7 +80,7 @@ function Get-CIPPAuditActorClass {
 
     # CIPP itself, app-only.
     if ($CippAppId) {
-        foreach ($Candidate in @($Record.AppId, $Record.ClientAppId, $Record.ApplicationId, $Record.ActorAppId)) {
+        foreach ($Candidate in @($Record.AppId, $Record.ClientAppId, $Record.ApplicationId, $Record.ActorAppId, $ExoAppId)) {
             if ($Candidate -and [string]$Candidate -eq $CippAppId) { return & $Result 'CIPP' "CIPP application $CippAppId" }
         }
         if ($MappedUserId -and $MappedUserId -isnot [string] -and [string]$MappedUserId.appId -eq $CippAppId) {
@@ -113,16 +123,23 @@ function Get-CIPPAuditActorClass {
         return & $Result 'OtherPartner' "Partner-format account $UserId not known as an MSP user"
     }
 
-    if ($UserId -like 'ServicePrincipal_*' -or [string]$Record.UserType -in @('5', '6', 'Application', 'ServicePrincipal')) {
+    if ($ExoAppId -or $UserId -like 'ServicePrincipal_*' -or [string]$Record.UserType -in @('5', '6', 'Application', 'ServicePrincipal')) {
         $Allowed = @($AllowedAppIds | Where-Object { $_ } | ForEach-Object { ([string]$_).Trim().ToLowerInvariant() })
-        if ($Allowed.Count -gt 0) {
+        if ($Allowed.Count -gt 0 -or $TrustedVendorApps.Count -gt 0) {
             $Ids = @(
                 $(if ($UserId -like 'ServicePrincipal_*') { $UserId.Substring(17) })
+                $ExoAppId
                 $Record.AppId, $Record.ClientAppId, $Record.ApplicationId, $Record.ActorAppId
                 $(if ($MappedUserId -and $MappedUserId -isnot [string]) { $MappedUserId.appId; $MappedUserId.id })
             ) | Where-Object { $_ } | ForEach-Object { ([string]$_).Trim().ToLowerInvariant() }
             $Hit = @($Ids | Where-Object { $Allowed -contains $_ }) | Select-Object -First 1
             if ($Hit) { return & $Result 'AllowedApp' "Allowlisted application $UserId ($Hit)" }
+            foreach ($Id in $Ids) {
+                if (-not $TrustedVendorApps.ContainsKey($Id)) { continue }
+                $Vendor = $TrustedVendorApps[$Id]
+                $VendorName = if ($Vendor -is [System.Collections.IDictionary]) { $Vendor.Name } else { [string]$Vendor }
+                return & $Result 'TrustedVendor' "$VendorName application $Id" $Vendor
+            }
         }
         return & $Result 'App' $UserId
     }
