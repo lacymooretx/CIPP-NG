@@ -68,6 +68,12 @@ Describe 'Get-CIPPAlertServicePrincipalSignInAnomaly' {
         $Start | Should -BeGreaterOrEqual ([datetime]::UtcNow.AddDays(-1).AddMinutes(-5))
     }
 
+    It 'does not use $select, which breaks paging of service principal sign-ins' {
+        $null = Invoke-Run
+        $script:Uris[0] | Should -Not -Match '\$select'
+        $script:Uris[0] | Should -Match 'servicePrincipal'
+    }
+
     It 'stays quiet for a sign-in from a known range' {
         Initialize-Tenant
         $script:SignIns = @((New-SignIn -Ip '20.1.2.99'), (New-SignIn -Ip '20.1.2.10'))

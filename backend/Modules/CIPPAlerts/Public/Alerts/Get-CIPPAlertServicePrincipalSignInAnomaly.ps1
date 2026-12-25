@@ -83,7 +83,8 @@ function Get-CIPPAlertServicePrincipalSignInAnomaly {
         $Success = @{}
         $Failure = @{}
         $IocHits = @{}
-        $Uri = "https://graph.microsoft.com/beta/auditLogs/signIns?`$filter=createdDateTime ge $StartIso and signInEventTypes/any(t: t eq 'servicePrincipal')&`$select=createdDateTime,appId,appDisplayName,servicePrincipalId,ipAddress,status,location,resourceDisplayName&`$top=999"
+        # No $select: with it, Graph answers the second page of service principal sign-ins with 'Unsupported Query'.
+        $Uri = "https://graph.microsoft.com/beta/auditLogs/signIns?`$filter=createdDateTime ge $StartIso and signInEventTypes/any(t: t eq 'servicePrincipal')&`$top=999"
         try {
             New-GraphGetRequest -uri $Uri -tenantid $TenantFilter -Stream -ErrorAction Stop | & { process {
                     $SignIn = $_
