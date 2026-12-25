@@ -3,6 +3,14 @@
   "areas": ["Identity", "Email", "Endpoint", "Teams & SharePoint", "Tenant", "Security", "Alerts", "Integrations", "Platform"],
   "entries": [
     {
+      "id": "sp-signin-anomaly-cloud-churn",
+      "date": "2026-12-25",
+      "title": "App sign-in alert: no more noise from cloud-hosted vendor apps",
+      "area": "Alerts",
+      "summary": "Vendor apps (such as Avanan and Microsoft apps) and apps already seen on 8 or more IP ranges (such as backup workers on rotating AWS or Azure addresses) no longer alert on every new IP range. For them the alert reports only a sign-in from a new country. Apps owned by your own or a managed tenant still alert on new ranges, and bad-secret bursts and known-bad IPs still alert for every app.",
+      "ref": "CIPP-60"
+    },
+    {
       "id": "sp-signin-anomaly-alert",
       "date": "2026-12-24",
       "title": "Alert on app sign-ins from new IPs and secret-guessing",

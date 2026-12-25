@@ -17,16 +17,22 @@ BeforeAll {
         param($TenantFilter, $Lookup)
         [pscustomobject]@{ Primary = 'cust-1'; All = @('cust-1', 'contoso.com') }
     }
+    function Get-Tenants {
+        param([switch]$IncludeAll)
+        if ($script:TenantsError) { throw $script:TenantsError }
+        @([pscustomobject]@{ customerId = 'client-2'; defaultDomainName = 'fabrikam.com' })
+    }
     function New-SignIn {
-        param($AppId = 'app-1', $Ip, $Code = 0, $When = '2026-12-24T10:00:00Z', $Name = 'Backup App')
+        param($AppId = 'app-1', $Ip, $Code = 0, $When = '2026-12-24T10:00:00Z', $Name = 'Backup App', $Owner = $null, $Country = 'US', $City = 'Dallas')
         [pscustomobject]@{
             createdDateTime     = $When
             appId               = $AppId
             appDisplayName      = $Name
+            appOwnerTenantId    = $Owner
             servicePrincipalId  = "sp-$AppId"
             ipAddress           = $Ip
             status              = [pscustomobject]@{ errorCode = $Code }
-            location            = [pscustomobject]@{ city = 'Dallas'; countryOrRegion = 'US' }
+            location            = [pscustomobject]@{ city = $City; countryOrRegion = $Country }
             resourceDisplayName = 'Microsoft Graph'
         }
     }
@@ -48,6 +54,8 @@ Describe 'Get-CIPPAlertServicePrincipalSignInAnomaly' {
         $script:GraphError = $null
         $script:AlertInput = $null
         $script:SignIns = @()
+        $script:TenantsError = $null
+        $env:TenantID = 'partner-1'
     }
 
     It 'seeds silently on the first run and reads at most one day' {
@@ -213,5 +221,85 @@ Describe 'Get-CIPPAlertServicePrincipalSignInAnomaly' {
         Invoke-Run | Should -BeNullOrEmpty
         $script:Store['SPSignInBaseline'] | Should -BeNullOrEmpty
         $script:Logs[-1].Message | Should -Match 'could not read sign-ins: Gateway timeout'
+    }
+
+    Context 'apps on rotating cloud IP ranges (Avanan, backup workers)' {
+        BeforeAll {
+            $script:Avanan = '751fc53b-87ee-461c-b1fb-4761da95acde'
+            $script:AvananOwner = '5c37d5b5-54f7-46e7-bc09-2eaa1ef1b541'
+            function New-Avanan { param($Ip, $Code = 0, $Country = 'US', $City = 'Ashburn') New-SignIn -AppId $script:Avanan -Name 'AVANAN Cloud Security Platform V2' -Owner $script:AvananOwner -Ip $Ip -Code $Code -Country $Country -City $City }
+        }
+
+        It 'stays quiet when a vendor app signs in from new AWS ranges (the 12/25 Avanan flood)' {
+            $script:SignIns = @(New-Avanan -Ip '3.80.154.10')
+            $null = Invoke-Run
+            $script:SignIns = @('3.80.154.126', '75.101.177.3', '184.195.124.9', '54.224.57.20', '34.239.247.145', '100.48.220.7') | ForEach-Object { New-Avanan -Ip $_ }
+            Invoke-Run | Should -BeNullOrEmpty
+            (Get-StoredPrefix $script:Avanan).Count | Should -Be 6
+            $Row = $script:Store['SPSignInBaseline']["cust-1|$script:Avanan"]
+            $Row.OwnerTenantId | Should -Be $script:AvananOwner
+            @(ConvertFrom-Json -InputObject ([string]$Row.Countries)) | Should -Be @('US')
+        }
+
+        It 'alerts once when a vendor app signs in from a new country' {
+            $script:SignIns = @(New-Avanan -Ip '3.80.154.10')
+            $null = Invoke-Run
+            $script:SignIns = @((New-Avanan -Ip '3.80.155.10'), (New-Avanan -Ip '185.220.101.4' -Country 'NL' -City 'Amsterdam'))
+            $Out = @(Invoke-Run)
+            $Out.Count | Should -Be 1
+            $Out[0].Reason | Should -Be 'NewCountry'
+            $Out[0].Id | Should -Be "NewCountry|$script:Avanan|NL"
+            $Out[0].IPs | Should -Be '185.220.101.4'
+            $Out[0].Location | Should -Be 'Amsterdam, NL'
+            $Out[0].Message | Should -Match 'known: US'
+            $script:SignIns = @(New-Avanan -Ip '185.220.102.4' -Country 'NL')
+            Invoke-Run | Should -BeNullOrEmpty
+        }
+
+        It 'learns countries silently for a row stored before countries were recorded' {
+            $script:Store['SPSignInBaseline'] = @{
+                'cust-1|_seeded'          = [pscustomobject]@{ PartitionKey = 'cust-1'; RowKey = '_seeded'; LastRunUtc = [datetime]::UtcNow.AddHours(-1).ToString('o') }
+                "cust-1|$script:Avanan" = [pscustomobject]@{ PartitionKey = 'cust-1'; RowKey = $script:Avanan; Prefixes = '["3.80.154.0/24"]'; AppDisplayName = 'AVANAN' }
+            }
+            $script:SignIns = @((New-Avanan -Ip '52.1.1.1'), (New-Avanan -Ip '20.50.1.1' -Country 'IE'))
+            Invoke-Run | Should -BeNullOrEmpty
+            @(ConvertFrom-Json -InputObject ([string]$script:Store['SPSignInBaseline']["cust-1|$script:Avanan"].Countries)) | Should -Be @('IE', 'US')
+        }
+
+        It 'treats a tenant-owned app with 8 or more known ranges as roaming (the 3E backup worker)' {
+            $script:SignIns = 1..8 | ForEach-Object { New-SignIn -AppId 'bkp' -Owner 'cust-1' -Ip "44.$_.1.1" }
+            $null = Invoke-Run
+            $script:SignIns = @(New-SignIn -AppId 'bkp' -Owner 'cust-1' -Ip '52.89.181.237')
+            Invoke-Run | Should -BeNullOrEmpty
+            $script:SignIns = @(New-SignIn -AppId 'bkp' -Owner 'cust-1' -Ip '45.1.1.1' -Country 'RU' -City 'Moscow')
+            (Invoke-Run).Id | Should -Be @('NewCountry|bkp|RU')
+        }
+
+        It 'still alerts NewIP for apps owned by this tenant, a managed tenant or the partner tenant' {
+            Initialize-Tenant
+            $script:SignIns = @(
+                (New-SignIn -AppId 'own' -Owner 'cust-1' -Ip '51.9.8.7'),
+                (New-SignIn -AppId 'msp' -Owner 'partner-1' -Ip '51.9.8.7'),
+                (New-SignIn -AppId 'cli' -Owner 'client-2' -Ip '51.9.8.7')
+            )
+            $Out = @(Invoke-Run)
+            ($Out.Reason | Select-Object -Unique) | Should -Be 'NewIP'
+            $Out.AppId | Sort-Object | Should -Be @('cli', 'msp', 'own')
+        }
+
+        It 'still alerts on a bad-secret burst and IoC hits for a vendor app' {
+            $script:SignIns = @(New-Avanan -Ip '3.80.154.10')
+            $null = Invoke-Run
+            $script:SignIns = @((1..5 | ForEach-Object { New-Avanan -Ip '40.5.6.7' -Code 7000215 }) + @(New-Avanan -Ip '199.19.77.84'))
+            (Invoke-Run).Reason | Sort-Object | Should -Be @('FailureBurst', 'IoC')
+        }
+
+        It 'works when the tenant list cannot be read' {
+            $script:TenantsError = 'table unavailable'
+            $script:SignIns = @(New-Avanan -Ip '3.80.154.10')
+            $null = Invoke-Run
+            $script:SignIns = @(New-Avanan -Ip '54.224.57.20')
+            Invoke-Run | Should -BeNullOrEmpty
+        }
     }
 }

@@ -11,6 +11,12 @@ function Get-CIPPAlertServicePrincipalSignInAnomaly {
 
           NewIP        - a successful sign-in for an app from an IPv4 /24 or IPv6 /64 the app has not signed in from
                          before. The range is then learned, so each new range alerts once.
+          NewCountry   - replaces NewIP for apps whose IP range carries no signal: apps owned by a tenant outside CIPP
+                         (vendor and Microsoft apps such as Avanan) and apps that have already signed in from
+                         RoamingPrefixes (8) or more ranges (cloud-hosted apps on rotating AWS/Azure egress, such as
+                         backup workers). These alert only on a successful sign-in from a country the app has not
+                         signed in from before; a new range alone is learned silently. Countries are learned per app;
+                         an app with no learned countries yet learns them silently.
           FailureBurst - at least FailureThreshold (default 5) failures for one app with errorCode 7000215 (invalid
                          client secret) or 7000222 (expired client secret) from ranges outside the app's baseline.
                          One alert per app per UTC day.
@@ -18,8 +24,8 @@ function Get-CIPPAlertServicePrincipalSignInAnomaly {
                          the IoC input). These alert on every run that sees them, including the first, once per app,
                          IP and UTC day, and are never learned.
 
-        Learned ranges live in table SPSignInBaseline (PartitionKey = tenant customerId, RowKey = appId; Prefixes is a
-        JSON array). A '_seeded' row marks the tenant as initialised and holds the last run time. The first run only
+        Learned ranges live in table SPSignInBaseline (PartitionKey = tenant customerId, RowKey = appId; Prefixes and
+        Countries are JSON arrays, OwnerTenantId is the app's home tenant). A '_seeded' row marks the tenant as initialised and holds the last run time. The first run only
         records the ranges it sees and raises nothing but IoC hits. Ranges are recorded after the alert lifecycle
         write, so a failed run re-raises next time. Apps listed in the ignore input are skipped entirely.
 
@@ -45,11 +51,21 @@ function Get-CIPPAlertServicePrincipalSignInAnomaly {
         $Ioc = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
         foreach ($Value in @('199.19.77.84', '199.19.77.18', '65.87.223.26') + (([string]$InputValue.SPSignInIocIps) -split '[,;\s]+')) { if ($Value) { $null = $Ioc.Add($Value) } }
 
+        $RoamingPrefixes = 8
         $Keys = Get-CIPPTenantPartitionKey -TenantFilter $TenantFilter
+        # Apps owned by our partner tenant or any tenant CIPP manages are watched by range; anything else is a vendor's.
+        $OwnTenants = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+        foreach ($Value in @($env:TenantID) + @($Keys.All)) { if ($Value) { $null = $OwnTenants.Add([string]$Value) } }
+        try {
+            foreach ($Tenant in @(Get-Tenants -IncludeAll)) { if ($Tenant.customerId) { $null = $OwnTenants.Add([string]$Tenant.customerId) } }
+        } catch {
+            Write-Information "Service principal sign-in anomaly: tenant list unavailable, treating only this tenant and the partner tenant as owners: $($_.Exception.Message)"
+        }
         $Table = Get-CIPPTable -tablename 'SPSignInBaseline'
         $Marker = $null
         $Baseline = @{}
         $KnownRows = @{}
+        $Countries = @{}
         foreach ($Key in $Keys.All) {
             $SafeKey = ConvertTo-CIPPODataFilterValue -Value $Key -Type String
             foreach ($Row in @(Get-CIPPAzDataTableEntity @Table -Filter "PartitionKey eq '$SafeKey'")) {
@@ -66,6 +82,11 @@ function Get-CIPPAlertServicePrincipalSignInAnomaly {
                     foreach ($Prefix in @(ConvertFrom-Json -InputObject ([string]$Row.Prefixes))) { if ($Prefix) { $null = $Set.Add([string]$Prefix) } }
                 }
                 $Baseline[$RowKey] = $Set
+                if ($Row.Countries) {
+                    $CountrySet = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+                    foreach ($Country in @(ConvertFrom-Json -InputObject ([string]$Row.Countries))) { if ($Country) { $null = $CountrySet.Add([string]$Country) } }
+                    $Countries[$RowKey] = $CountrySet
+                }
             }
         }
         $Seeded = $null -ne $Marker
@@ -81,6 +102,8 @@ function Get-CIPPAlertServicePrincipalSignInAnomaly {
         $StartIso = $Start.ToString('yyyy-MM-ddTHH:mm:ssZ')
 
         $Success = @{}
+        $CountryHits = @{}
+        $Owners = @{}
         $Failure = @{}
         $IocHits = @{}
         # No $select: with it, Graph answers the second page of service principal sign-ins with 'Unsupported Query'.
@@ -137,6 +160,20 @@ function Get-CIPPAlertServicePrincipalSignInAnomaly {
                     }
 
                     if ($Code -eq 0) {
+                        if ($SignIn.appOwnerTenantId -and -not $Owners.ContainsKey($AppId)) { $Owners[$AppId] = ([string]$SignIn.appOwnerTenantId).ToLowerInvariant() }
+                        if ($Country) {
+                            $CountryKey = "$AppId|$Country"
+                            $Hit = $CountryHits[$CountryKey]
+                            if (-not $Hit) {
+                                $Hit = @{ AppId = $AppId; Name = [string]$SignIn.appDisplayName; Country = $Country; Hits = 0; First = $When; Last = $When; Ips = [System.Collections.Generic.HashSet[string]]::new(); Places = [System.Collections.Generic.HashSet[string]]::new() }
+                                $CountryHits[$CountryKey] = $Hit
+                            }
+                            $Hit['Hits']++
+                            if ($When -lt $Hit['First']) { $Hit['First'] = $When }
+                            if ($When -gt $Hit['Last']) { $Hit['Last'] = $When }
+                            $null = $Hit.Ips.Add($Ip)
+                            if ($Place) { $null = $Hit.Places.Add($Place) }
+                        }
                         $GroupKey = "$AppId|$Prefix"
                         $Group = $Success[$GroupKey]
                         if (-not $Group) {
@@ -188,9 +225,41 @@ function Get-CIPPAlertServicePrincipalSignInAnomaly {
                 })
         }
 
+        # Apps whose IP range is no signal: vendor-owned, or already seen on RoamingPrefixes or more ranges.
+        $Roaming = @{}
+        foreach ($AppId in @($Success.Values | ForEach-Object { $_.AppId } | Select-Object -Unique)) {
+            $Owner = if ($Owners[$AppId]) { $Owners[$AppId] } elseif ($KnownRows[$AppId]) { [string]$KnownRows[$AppId].OwnerTenantId } else { '' }
+            $Known = $Baseline[$AppId]
+            $Roaming[$AppId] = ($Owner -and -not $OwnTenants.Contains($Owner)) -or ($null -ne $Known -and $Known.Count -ge $RoamingPrefixes)
+        }
+
         $Learned = @{}
         if ($Seeded) {
+            foreach ($Hit in $CountryHits.Values) {
+                if (-not $Roaming[$Hit.AppId]) { continue }
+                $KnownCountries = $Countries[$Hit.AppId]
+                if ($null -eq $KnownCountries -or $KnownCountries.Contains($Hit.Country)) { continue }
+                $Name = if ($Hit.Name) { $Hit.Name } elseif ($KnownRows[$Hit.AppId]) { [string]$KnownRows[$Hit.AppId].AppDisplayName } else { $Hit.AppId }
+                $Ips = [string[]]@($Hit.Ips)
+                [Array]::Sort($Ips)
+                $Seen = [string[]]@($KnownCountries)
+                [Array]::Sort($Seen)
+                $Rows.Add([pscustomobject]@{
+                        Id             = "NewCountry|$($Hit.AppId)|$($Hit.Country)"
+                        Reason         = 'NewCountry'
+                        AppDisplayName = $Name
+                        AppId          = $Hit.AppId
+                        IPs            = $Ips -join ', '
+                        Count          = $Hit.Hits
+                        FirstSeen      = $Hit.First.ToString('yyyy-MM-ddTHH:mm:ssZ')
+                        LastSeen       = $Hit.Last.ToString('yyyy-MM-ddTHH:mm:ssZ')
+                        Location       = @($Hit.Places) -join '; '
+                        Tenant         = $TenantFilter
+                        Message        = "App '$Name' ($($Hit.AppId)) signed in successfully $($Hit.Hits) time(s) from $($Hit.Country), a country it has not signed in from before (known: $($Seen -join ', ')), from $($Ips -join ', '). This app signs in from changing cloud IP ranges, so only a new country is reported. If its owner does not expect this, its client secret or certificate may be stolen: rotate the app's credentials and review its activity."
+                    })
+            }
             foreach ($Group in $Success.Values) {
+                if ($Roaming[$Group.AppId]) { continue }
                 $Known = $Baseline[$Group.AppId]
                 if ($null -ne $Known -and $Known.Contains($Group.Prefix)) { continue }
                 $Name = if ($Group.Name) { $Group.Name } elseif ($KnownRows[$Group.AppId]) { [string]$KnownRows[$Group.AppId].AppDisplayName } else { $Group.AppId }
@@ -246,7 +315,8 @@ function Get-CIPPAlertServicePrincipalSignInAnomaly {
                 $Set = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
                 $Baseline[$Group.AppId] = $Set
             }
-            $null = $Set.Add($Group.Prefix)
+            # A roaming app's ranges only filter its failures; cap them so the row stays under the 64 KB property limit.
+            if (-not $Roaming[$Group.AppId] -or $Set.Count -lt 500) { $null = $Set.Add($Group.Prefix) }
             $Entry = $Learned[$Group.AppId]
             if (-not $Entry) {
                 $Entry = @{ Name = $Group.Name; Last = $Group.Last }
@@ -255,15 +325,27 @@ function Get-CIPPAlertServicePrincipalSignInAnomaly {
             if ($Group.Last -gt $Entry.Last) { $Entry.Last = $Group.Last }
             if (-not $Entry.Name -and $Group.Name) { $Entry.Name = $Group.Name }
         }
+        foreach ($Hit in $CountryHits.Values) {
+            $CountrySet = $Countries[$Hit.AppId]
+            if ($null -eq $CountrySet) {
+                $CountrySet = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+                $Countries[$Hit.AppId] = $CountrySet
+            }
+            $null = $CountrySet.Add($Hit.Country)
+        }
         foreach ($AppId in $Learned.Keys) {
             $Old = $KnownRows[$AppId]
             $Prefixes = [string[]]@($Baseline[$AppId])
             [Array]::Sort($Prefixes)
+            $AppCountries = [string[]]@($Countries[$AppId] | Where-Object { $_ })
+            [Array]::Sort($AppCountries)
             $Entities.Add(@{
                     PartitionKey   = $Keys.Primary
                     RowKey         = $AppId
                     AppDisplayName = if ($Learned[$AppId].Name) { [string]$Learned[$AppId].Name } else { [string]$Old.AppDisplayName }
                     Prefixes       = [string](ConvertTo-Json -InputObject @($Prefixes) -Compress)
+                    Countries      = [string](ConvertTo-Json -InputObject @($AppCountries) -Compress)
+                    OwnerTenantId  = if ($Owners[$AppId]) { [string]$Owners[$AppId] } else { [string]$Old.OwnerTenantId }
                     FirstSeen      = if ($Old.FirstSeen) { [string]$Old.FirstSeen } else { $NowIso }
                     LastSeen       = $Learned[$AppId].Last.ToString('o')
                     Seeded         = if ($Old) { [bool]$Old.Seeded } else { -not $Seeded }
