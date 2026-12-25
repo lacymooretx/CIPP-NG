@@ -3,6 +3,14 @@
   "areas": ["Identity", "Email", "Endpoint", "Teams & SharePoint", "Tenant", "Security", "Alerts", "Integrations", "Platform"],
   "entries": [
     {
+      "id": "sp-signin-anomaly-alert",
+      "date": "2026-12-24",
+      "title": "Alert on app sign-ins from new IPs and secret-guessing",
+      "area": "Alerts",
+      "summary": "A scripted alert learns where each app (service principal) in a tenant signs in from, then raises a ticket when an app signs in successfully from a new IP range, when an app has a burst of invalid or expired client secret failures, or when any app sign-in comes from a known-bad IP. It catches stolen app secrets, which user Conditional Access does not cover.",
+      "ref": "CIPP-60"
+    },
+    {
       "id": "teams-app-upload",
       "date": "2026-12-24",
       "title": "Upload custom Teams apps to a tenant's app catalog",

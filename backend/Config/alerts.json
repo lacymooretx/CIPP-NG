@@ -1659,5 +1659,31 @@
       }
     ],
     "description": "Raises each managed device whose owner type is personal, once, and clears when it is retired or changed to corporate. Says whether a Windows device was enrolled by adding a work account and which control would stop new ones (default platform restriction, Disable MDM enrollment when adding work or school account). See Endpoint > Reports > Personal Devices."
+  },
+  {
+    "name": "ServicePrincipalSignInAnomaly",
+    "label": "Alert on app (service principal) sign-ins from new IP ranges, bursts of bad client secrets, or known-bad IPs (Entra P1 Required)",
+    "recommendedRunInterval": "1h",
+    "minimumRunInterval": "30m",
+    "requiresInput": true,
+    "multipleInput": true,
+    "inputs": [
+      {
+        "inputType": "number",
+        "inputLabel": "Invalid or expired client secret failures for one app before alerting (default: 5)",
+        "inputName": "SPSignInFailureThreshold"
+      },
+      {
+        "inputType": "textField",
+        "inputLabel": "Application IDs to ignore, comma separated",
+        "inputName": "SPSignInIgnoreAppIds"
+      },
+      {
+        "inputType": "textField",
+        "inputLabel": "Extra known-bad IP addresses, comma separated (added to the built-in campaign list)",
+        "inputName": "SPSignInIocIps"
+      }
+    ],
+    "description": "Catches someone signing in as a legitimate app with a stolen client secret. The first run learns where each app signs in from and raises nothing. After that it alerts once per app when a successful sign-in comes from a new IP range (IPv4 /24, IPv6 /64), when an app has a burst of invalid or expired client secret failures from unknown ranges, and on any sign-in from a known-bad IP. Report only."
   }
 ]
