@@ -51405,6 +51405,66 @@
         "x-cipp-role": "Teams.Group.ReadWrite"
       }
     },
+    "/api/ExecTeamsAppUpload": {
+      "post": {
+        "summary": "Upload a custom Teams app package to a tenant's org app catalog",
+        "operationId": "ExecTeamsAppUpload",
+        "tags": [
+          "Teams-Sharepoint"
+        ],
+        "description": "Publishes a Teams app package (.zip with manifest.json) to the tenant's org app catalog. An app already in the\ncatalog with the same manifest id gets the package as a new version. Microsoft only accepts this with a delegated\ntoken (AppCatalog.ReadWrite.All and the Teams Administrator role). Pinning the app is done separately in the\nTeams app setup policy.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "AppPackage": {
+                    "type": "string",
+                    "description": "The app package (.zip) as a base64 string"
+                  },
+                  "tenantFilter": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "AppPackage",
+                  "tenantFilter"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StandardResults"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request - missing required field or invalid input"
+          },
+          "401": {
+            "description": "Unauthorized - invalid or missing bearer token"
+          },
+          "403": {
+            "description": "Forbidden - caller lacks the required RBAC role"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-cipp-role": "Teams.Config.ReadWrite"
+      }
+    },
     "/api/ExecTeamsPolicy": {
       "post": {
         "summary": "ExecTeamsPolicy",

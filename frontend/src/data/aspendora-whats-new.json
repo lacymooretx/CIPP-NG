@@ -3,6 +3,14 @@
   "areas": ["Identity", "Email", "Endpoint", "Teams & SharePoint", "Tenant", "Security", "Alerts", "Integrations", "Platform"],
   "entries": [
     {
+      "id": "teams-app-upload",
+      "date": "2026-12-24",
+      "title": "Upload custom Teams apps to a tenant's app catalog",
+      "area": "Teams & SharePoint",
+      "summary": "A new API action (ExecTeamsAppUpload) publishes a Teams app package (.zip) to a tenant's org app catalog, or adds a new version when the app is already there, without signing in to the Teams admin center. Pin the app afterwards with the Teams app setup policy.",
+      "ref": "CR-501"
+    },
+    {
       "id": "break-glass-planned-work",
       "date": "2026-12-14",
       "title": "Planned break-glass work no longer raises alerts",

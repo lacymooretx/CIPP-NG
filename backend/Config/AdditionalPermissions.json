@@ -41,6 +41,10 @@
       {
         "id": "6e472fd1-ad78-48da-a0f0-97ab2c6b769e",
         "type": "Role"
+      },
+      {
+        "id": "1ca167d5-1655-44a1-8adf-1414072e1ef9",
+        "type": "Scope"
       }
     ]
   },
