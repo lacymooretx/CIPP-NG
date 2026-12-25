@@ -1684,6 +1684,6 @@
         "inputName": "SPSignInIocIps"
       }
     ],
-    "description": "Catches someone signing in as a legitimate app with a stolen client secret. The first run learns where each app signs in from and raises nothing. After that it alerts once per app when a successful sign-in comes from a new IP range (IPv4 /24, IPv6 /64), when an app has a burst of invalid or expired client secret failures from unknown ranges, and on any sign-in from a known-bad IP. Report only."
+    "description": "Catches someone signing in as a legitimate app with a stolen client secret. The first run learns where each app signs in from and raises nothing. After that it alerts once per app when a successful sign-in comes from a new IP range (IPv4 /24, IPv6 /64), or, for vendor apps and apps already seen on 8 or more ranges (cloud services on rotating AWS/Azure IPs), from a new country; when an app has a burst of invalid or expired client secret failures from unknown ranges, and on any sign-in from a known-bad IP. Report only."
   }
 ]
