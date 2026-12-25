@@ -130,6 +130,15 @@
     "IsSystem": true
   },
   {
+    "Id": "ef237780-a7f3-44a2-9b87-0d7b60846b13",
+    "Command": "Start-TenantBriefTimer",
+    "Description": "Daily AI-worded what-changed brief per managed client tenant (Aspendora fork, CIPP-58)",
+    "Cron": "0 20 11 * * *",
+    "Priority": 9,
+    "RunOnProcessor": true,
+    "IsSystem": true
+  },
+  {
     "Id": "ebe981b6-4417-406e-a1a5-7b8279058841",
     "Command": "Start-CIPPGraphSubscriptionRenewalTimer",
     "Description": "Orchestrator to renew Graph subscriptions",

@@ -52043,6 +52043,80 @@
         "x-cipp-role": "Teams.Voice.ReadWrite"
       }
     },
+    "/api/ExecTenantBriefSettings": {
+      "post": {
+        "summary": "Save the daily AI brief settings, or write today's brief for one tenant now",
+        "operationId": "ExecTenantBriefSettings",
+        "tags": [
+          "Tenant > Reports"
+        ],
+        "description": "Action Save stores Enabled (the daily job runs for Managed Clients), EmailEnabled (email each brief with changes;\noff by default), Recipient (blank uses the CIPP notification email) and Model (a Claude model id). Action RunNow\nwrites today's brief for tenantFilter now, replacing any brief already written today, and returns it. Neither\naction changes anything in a tenant. Aspendora fork addition (Vikunja CIPP-58, stage 2).",
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "Action": {
+                    "type": "string",
+                    "description": "Save or RunNow."
+                  },
+                  "EmailEnabled": {
+                    "type": "boolean",
+                    "description": "Email each brief that has changes."
+                  },
+                  "Enabled": {
+                    "type": "boolean",
+                    "description": "Run the daily brief for Managed Clients."
+                  },
+                  "Model": {
+                    "type": "string",
+                    "description": "Save only: Claude model id. Blank keeps the default (claude-opus-5-6)."
+                  },
+                  "Recipient": {
+                    "type": "string",
+                    "description": "Save only: email address for briefs. Blank uses the CIPP notification email."
+                  },
+                  "tenantFilter": {
+                    "type": "string",
+                    "description": "RunNow only: the tenant to write a brief for."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StandardResults"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request - missing required field or invalid input"
+          },
+          "401": {
+            "description": "Unauthorized - invalid or missing bearer token"
+          },
+          "403": {
+            "description": "Forbidden - caller lacks the required RBAC role"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-cipp-role": "CIPP.AppSettings.ReadWrite",
+        "x-cipp-any-tenant": true
+      }
+    },
     "/api/ExecTenantGroup": {
       "post": {
         "summary": "Entrypoint for tenant group management",
@@ -89966,6 +90040,129 @@
         ],
         "x-cipp-role": "Exchange.SpamFilter.Read",
         "x-cipp-any-tenant": true
+      }
+    },
+    "/api/ListTenantBrief": {
+      "get": {
+        "summary": "The AI-worded daily brief of what changed in one tenant, with the last 14 days of brief status",
+        "operationId": "ListTenantBrief",
+        "tags": [
+          "Tenant > Reports"
+        ],
+        "description": "Read only. Returns the stored briefs written by the daily brief job (New-CIPPTenantBrief): Latest (the newest\nbrief: Day, Status, Text, Reason, Verdict, Writer, GeneratedAt, EmailedTo), History (up to 14 days of Day,\nStatus, Verdict and Writer) and Settings (Enabled, EmailEnabled, Recipient, Model). Latest is null when no\nbrief has been written yet. Status is Written or AIUnavailable (Reason says why). Aspendora fork addition\n(Vikunja CIPP-58, stage 2).",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/tenantFilter"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "description": "Derived from the fields written into the storage table it reads, and the fields the endpoint selects onto each record. Fields taken from the storage writers may be omitted by this endpoint, and the response may carry computed fields not listed here.",
+                    "properties": {
+                      "Day": {
+                        "x-cipp-field-source": "storage"
+                      },
+                      "EmailedTo": {
+                        "x-cipp-field-source": "storage"
+                      },
+                      "EmailEnabled": {
+                        "x-cipp-field-source": "storage"
+                      },
+                      "Enabled": {
+                        "x-cipp-field-source": "storage"
+                      },
+                      "ETag": {
+                        "type": "string",
+                        "x-cipp-field-source": "storage"
+                      },
+                      "GeneratedAt": {
+                        "x-cipp-field-source": "storage"
+                      },
+                      "History": {
+                        "x-cipp-field-source": "backend"
+                      },
+                      "InputTokens": {
+                        "type": "integer",
+                        "x-cipp-field-source": "storage"
+                      },
+                      "Latest": {
+                        "x-cipp-field-source": "backend"
+                      },
+                      "Model": {
+                        "x-cipp-field-source": "storage"
+                      },
+                      "OutputTokens": {
+                        "type": "integer",
+                        "x-cipp-field-source": "storage"
+                      },
+                      "PartitionKey": {
+                        "type": "string",
+                        "x-cipp-field-source": "storage"
+                      },
+                      "Reason": {
+                        "x-cipp-field-source": "storage"
+                      },
+                      "Recipient": {
+                        "x-cipp-field-source": "storage"
+                      },
+                      "RowKey": {
+                        "x-cipp-field-source": "storage"
+                      },
+                      "Settings": {
+                        "x-cipp-field-source": "backend"
+                      },
+                      "Status": {
+                        "x-cipp-field-source": "storage"
+                      },
+                      "Summary": {
+                        "x-cipp-field-source": "storage"
+                      },
+                      "Tenant": {
+                        "x-cipp-field-source": "storage"
+                      },
+                      "Text": {
+                        "x-cipp-field-source": "storage"
+                      },
+                      "Timestamp": {
+                        "type": "string",
+                        "x-cipp-field-source": "storage"
+                      },
+                      "Verdict": {
+                        "type": "string",
+                        "x-cipp-field-source": "storage"
+                      },
+                      "Writer": {
+                        "x-cipp-field-source": "storage"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request - missing required field or invalid input"
+          },
+          "401": {
+            "description": "Unauthorized - invalid or missing bearer token"
+          },
+          "403": {
+            "description": "Forbidden - caller lacks the required RBAC role"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-cipp-role": "Tenant.Reports.Read"
       }
     },
     "/api/ListTenantChanges": {

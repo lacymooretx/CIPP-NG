@@ -3,6 +3,15 @@
   "areas": ["Identity", "Email", "Endpoint", "Teams & SharePoint", "Tenant", "Security", "Alerts", "Integrations", "Platform"],
   "entries": [
     {
+      "id": "tenant-daily-ai-brief",
+      "date": "2026-12-25",
+      "title": "Daily AI brief on the What Changed page",
+      "area": "Tenant",
+      "summary": "Each morning Claude writes a short plain-English brief of what changed in each Managed Client tenant, shown at the top of Tenant > Reports > What Changed. Only the change details the page already lists are sent, with email and IP addresses replaced before they leave CIPP, and nothing in the tenant is changed. Emailing each brief is available in Brief settings and is off by default.",
+      "path": "/tenant/reports/tenant-changes",
+      "ref": "CIPP-58"
+    },
+    {
       "id": "sp-signin-anomaly-cloud-churn",
       "date": "2026-12-25",
       "title": "App sign-in alert: no more noise from cloud-hosted vendor apps",
