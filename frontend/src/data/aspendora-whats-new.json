@@ -19,6 +19,14 @@
       "ref": "CR-501"
     },
     {
+      "id": "avanan-trusted-vendor",
+      "date": "2026-12-23",
+      "title": "Avanan's routine email-protection updates no longer open tickets",
+      "area": "Alerts",
+      "summary": "When Avanan's own app adds its IP ranges or spoof-allow entries in a tenant, the email-security audit alerts recognise it and open no ticket. The alert still fires if Avanan removes an SMTP2GO allow list entry, adds an IP that the allow list standard does not approve, allows a non-Avanan sender, or changes anything else.",
+      "ref": "CW 62453 / 62454 / 62455"
+    },
+    {
       "id": "break-glass-planned-work",
       "date": "2026-12-14",
       "title": "Planned break-glass work no longer raises alerts",

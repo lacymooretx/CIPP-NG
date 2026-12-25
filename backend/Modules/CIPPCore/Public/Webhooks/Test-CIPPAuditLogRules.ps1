@@ -527,6 +527,10 @@ function Test-CIPPAuditLogRules {
         $CippAppId = [string]$env:ApplicationID
         # Vikunja MSP-3: our own automation's service principals, classed AllowedApp (no PSA ticket).
         $AllowedAppIds = @(([string]$env:CIPP_AUDIT_APP_ALLOWLIST) -split '[,;\s]+' | Where-Object { $_ })
+        # Security vendors whose routine email-security changes open no ticket, matched on app id in every tenant.
+        $TrustedVendorApps = @{
+            '5f1e63f8-2f48-4458-aec8-9d2dee8e4f01' = @{ Name = 'Avanan'; SenderDomains = @('cloud-sec-av.com') }
+        }
 
         try {
             $LogCount = $Rows.count
@@ -745,10 +749,27 @@ function Test-CIPPAuditLogRules {
                     # Aspendora fork addition (Vikunja CIPP-32). Strings, so a rule matches them with a plain
                     # 'Equals to' / 'Not in' condition. A failure here must never drop the record.
                     try {
-                        $ActorClass = Get-CIPPAuditActorClass -Record $Source -MappedUserId $Data.CIPPUserId -MspTenantIds $MspTenantIds -CippAppId $CippAppId -PartnerUserLookup $PartnerUserLookup -AllowedAppIds $AllowedAppIds
-                        $Flattened['CIPPActorClass'] = [string]$ActorClass.Class
+                        $ActorClass = Get-CIPPAuditActorClass -Record $Source -MappedUserId $Data.CIPPUserId -MspTenantIds $MspTenantIds -CippAppId $CippAppId -PartnerUserLookup $PartnerUserLookup -AllowedAppIds $AllowedAppIds -TrustedVendorApps $TrustedVendorApps
+                        $ClassName = [string]$ActorClass.Class
+                        $ClassDetail = [string]$ActorClass.Detail
+                        if ($ClassName -eq 'TrustedVendor') {
+                            # Only a routine change keeps the class; anything else alerts as an ordinary app, with the reasons.
+                            try {
+                                $VendorReview = Get-CIPPTrustedVendorChangeReview -Operation ([string]$Source.Operation) -Parameters $Source.Parameters -Vendor $ActorClass.Vendor -TenantFilter $TenantFilter
+                                $Reasons = @($VendorReview.Reasons)
+                            } catch {
+                                $Reasons = @("the change could not be reviewed: $($_.Exception.Message)")
+                            }
+                            if ($Reasons.Count -eq 0) {
+                                $ClassDetail = "$ClassDetail, routine change"
+                            } else {
+                                $ClassName = 'App'
+                                $ClassDetail = "Trusted vendor $ClassDetail, but $($Reasons -join '; ')"
+                            }
+                        }
+                        $Flattened['CIPPActorClass'] = $ClassName
                         $Flattened['CIPPActorIsMSP'] = [string]$ActorClass.IsMsp
-                        $Flattened['CIPPActorDetail'] = [string]$ActorClass.Detail
+                        $Flattened['CIPPActorDetail'] = $ClassDetail
                     } catch {
                         Write-Information "Actor classification failed for $($AuditRecord.id): $($_.Exception.Message)"
                     }
