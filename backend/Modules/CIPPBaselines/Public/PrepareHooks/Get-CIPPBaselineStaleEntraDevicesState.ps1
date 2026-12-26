@@ -55,11 +55,19 @@ function Get-CIPPBaselineStaleEntraDevicesState {
             $Devices | Where-Object { ([datetime]$_.approximateLastSignInDateTime) -lt $DeleteDate } | Where-Object $Safe | Where-Object { $_.accountEnabled -ne $true }
         })
 
+    # HARD RULE (Aspendora, 2026-12-26): the write sets only ever hold devices Lacy approved by exact id
+    # (StaleDeviceApprovals table). Unapproved stale devices still show as offenders, so they are reported
+    # for review, but remediation never touches them.
+    $ApprovedDisable = Get-CIPPStaleDeviceApprovedIds -TenantFilter $TenantFilter -Action 'Disable'
+    $ApprovedDelete = Get-CIPPStaleDeviceApprovedIds -TenantFilter $TenantFilter -Action 'Delete'
+    $WriteDisable = @($ToDisable | Where-Object { $ApprovedDisable.Contains([string]$_.id) })
+    $WriteDelete = @($ToDelete | Where-Object { $ApprovedDelete.Contains([string]$_.id) })
+
     @{
         Current = [PSCustomObject]@{
             offenders       = @(@($ToDisable | ForEach-Object { "Disable: $($_.displayName)" }) + @($ToDelete | ForEach-Object { "Delete: $($_.displayName)" }) | Sort-Object)
-            devicesToDisable = @($ToDisable | ForEach-Object { [PSCustomObject]@{ id = "$($_.id)" } })
-            devicesToDelete  = @($ToDelete | ForEach-Object { [PSCustomObject]@{ id = "$($_.id)" } })
+            devicesToDisable = @($WriteDisable | ForEach-Object { [PSCustomObject]@{ id = "$($_.id)" } })
+            devicesToDelete  = @($WriteDelete | ForEach-Object { [PSCustomObject]@{ id = "$($_.id)" } })
         }
     }
 }
