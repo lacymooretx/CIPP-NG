@@ -3,6 +3,14 @@
   "areas": ["Identity", "Email", "Endpoint", "Teams & SharePoint", "Tenant", "Security", "Alerts", "Integrations", "Platform"],
   "entries": [
     {
+      "id": "stale-device-approval-guard",
+      "date": "2026-12-26",
+      "title": "Stale devices: nothing is disabled or deleted without an approved list",
+      "area": "Endpoint",
+      "summary": "The Cleanup stale Entra devices standard (classic and baseline) now only disables or deletes a device that Lacy approved by its exact device id in the StaleDeviceApprovals table, with an expiry date. Other stale devices are still reported for review but never touched, because laptops used away from the office can look stale while still in use.",
+      "ref": "CIPP-71"
+    },
+    {
       "id": "sp-signin-anomaly-cloud-churn",
       "date": "2026-12-25",
       "title": "App sign-in alert: no more noise from cloud-hosted vendor apps",

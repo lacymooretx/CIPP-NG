@@ -7,7 +7,7 @@ function Invoke-CIPPStandardStaleEntraDevices {
     .SYNOPSIS
         (Label) Cleanup stale Entra devices
     .DESCRIPTION
-        (Helptext) Cleans up Entra devices that have not connected/signed in for the specified number of days. Remediation first disables stale enabled devices and, on a later run, deletes stale devices that are already disabled. Hybrid-joined, Intune-managed and Autopilot devices are skipped. Deleting a device permanently removes any BitLocker recovery keys stored on it.
+        (Helptext) Cleans up Entra devices that have not connected/signed in for the specified number of days. Aspendora rule: remediation only touches devices approved by exact id in the StaleDeviceApprovals table; all others are reported only. Remediation first disables stale enabled devices and, on a later run, deletes stale devices that are already disabled. Hybrid-joined, Intune-managed and Autopilot devices are skipped. Deleting a device permanently removes any BitLocker recovery keys stored on it.
         (DocsDescription) Cleans up Entra devices that have not connected/signed in for the specified number of days. Remediation first disables stale enabled devices once they pass the disable threshold, and later deletes devices that are already disabled once they have been inactive for the disable threshold plus the configured grace delta (deletion age = disable threshold + grace days). The disable-before-delete grace period is further guaranteed by never deleting a device in the same pass it was disabled. Hybrid-joined (on-premises synced), Intune-managed/compliant, and system-managed Autopilot devices are excluded, in line with the [Microsoft guidance](https://learn.microsoft.com/en-us/entra/identity/devices/manage-stale-devices). **Warning:** deleting a device permanently removes any BitLocker recovery keys stored on that device object.
     .NOTES
         CAT
@@ -96,6 +96,20 @@ function Invoke-CIPPStandardStaleEntraDevices {
     . $ComputeSets
 
     if ($Settings.remediate -eq $true) {
+        # HARD RULE (Aspendora, 2026-12-26): never disable or delete a stale device unless Lacy approved
+        # that exact device (StaleDeviceApprovals table). Remote and away-from-office laptops look stale
+        # but are in use. Anything not approved is left alone and listed in the log for review.
+        $ApprovedDisable = Get-CIPPStaleDeviceApprovedIds -TenantFilter $Tenant -Action 'Disable'
+        $ApprovedDelete = Get-CIPPStaleDeviceApprovedIds -TenantFilter $Tenant -Action 'Delete'
+        $UnapprovedDisable = @($DevicesToDisable | Where-Object { -not $ApprovedDisable.Contains([string]$_.id) })
+        $UnapprovedDelete = @($DevicesToDelete | Where-Object { -not $ApprovedDelete.Contains([string]$_.id) })
+        $DevicesToDisable = @($DevicesToDisable | Where-Object { $ApprovedDisable.Contains([string]$_.id) })
+        $DevicesToDelete = @($DevicesToDelete | Where-Object { $ApprovedDelete.Contains([string]$_.id) })
+        if ($UnapprovedDisable.Count -gt 0 -or $UnapprovedDelete.Count -gt 0) {
+            $Names = @(@($UnapprovedDisable | ForEach-Object { "disable $($_.displayName)" }) + @($UnapprovedDelete | ForEach-Object { "delete $($_.displayName)" })) -join ', '
+            Write-LogMessage -API 'Standards' -Tenant $Tenant -Message "StaleEntraDevices: left $($UnapprovedDisable.Count + $UnapprovedDelete.Count) stale device(s) alone because they are not on an approved list: $Names" -Sev Info
+        }
+
         $DeletedDeviceIds = [System.Collections.Generic.List[string]]::new()
         $DisabledCount = 0
         $DeletedCount = 0
