@@ -15,6 +15,8 @@ BeforeAll {
     . (Join-Path $RepoRoot 'Modules/CIPPCore/Public/Storage/Get-CIPPMailboxQuotaRisk.ps1')
     . (Join-Path $RepoRoot 'Modules/CIPPCore/Public/Storage/Select-CIPPStorageAlertToNotify.ps1')
     . (Join-Path $RepoRoot 'Modules/CIPPAlerts/Public/Alerts/Get-CIPPAlertStorageQuota.ps1')
+    . (Join-Path $RepoRoot 'Modules/CIPPCore/Public/Alerts/Test-CIPPTransientReadError.ps1')
+    . (Join-Path $RepoRoot 'Modules/CIPPCore/Public/Alerts/Get-CIPPAlertFailureSeverity.ps1')
     . (Join-Path $RepoRoot 'Modules/CIPPCore/Public/Alerts/Get-CIPPAlertTicketTrackKey.ps1')
     . (Join-Path $RepoRoot 'Modules/CippExtensions/Public/ConnectWise/Get-ConnectWiseAlertTicket.ps1')
     function Close-ConnectWiseAlertTicket {
@@ -29,7 +31,8 @@ BeforeAll {
     function Test-CIPPTenantManaged { param($TenantFilter) [pscustomobject]@{ IsManaged = $script:Managed } }
     function New-GraphGetRequest {
         param($tenantid, $AsApp, $uri)
-        if ($script:GraphThrows) { throw 'report unavailable' }
+        $script:GraphCalls++
+        if ($script:GraphThrows) { throw $(if ($script:GraphError) { $script:GraphError } else { 'report unavailable' }) }
         $script:Mailboxes
     }
     function New-ExoRequest {
@@ -39,7 +42,8 @@ BeforeAll {
         $script:LiveStats[$cmdParams.Identity]
     }
     function Get-ExoOnlineStringBytes { param($SizeString) [long]$SizeString }
-    function Write-LogMessage { param($API, $tenant, $message, $sev, $LogData) $script:Logged.Add($message) }
+    function Write-LogMessage { param($API, $tenant, $message, $sev, $LogData) $script:Logged.Add($message); $script:LoggedSev.Add([string]$sev) }
+    function Start-Sleep { param($Seconds) }
     function New-Mailbox {
         param($Upn, [double]$Percent)
         $Hard = 100GB
@@ -61,6 +65,9 @@ Describe 'Get-CIPPAlertStorageQuota' {
         Reset-AlertStore
         $script:Managed = $true
         $script:GraphThrows = $false
+        $script:GraphError = $null
+        $script:GraphCalls = 0
+        $script:LoggedSev = [System.Collections.Generic.List[string]]::new()
         $script:Mailboxes = @()
         $script:ExoThrows = $false
         $script:LiveStats = @{}
@@ -272,5 +279,39 @@ Describe 'Get-CIPPAlertStorageQuota' {
 
         Invoke-Alert | Should -BeNullOrEmpty
         (Get-QuotaState)['amber@contoso.com'] | Should -Be 'Open'
+    }
+
+    Context 'usage report read failures (12/26)' {
+        It 'retries a transient failure and logs it at Warning, not Error, until it fails 3 runs in a row' {
+            $script:GraphThrows = $true
+            $script:GraphError = 'The request could not be completed.'
+            $null = Invoke-Alert
+            $script:GraphCalls | Should -Be 3
+            $null = Invoke-Alert
+            @($script:LoggedSev) | Should -Be @('Warning', 'Warning')
+            $null = Invoke-Alert
+            $script:LoggedSev[-1] | Should -Be 'Error'
+            $script:Logged[-1] | Should -Match '3 run\(s\) in a row'
+        }
+
+        It 'resets the streak after a good read' {
+            $script:GraphThrows = $true
+            $script:GraphError = 'The request could not be completed.'
+            $null = Invoke-Alert; $null = Invoke-Alert
+            $script:GraphThrows = $false
+            $null = Invoke-Alert
+            $script:GraphThrows = $true
+            $null = Invoke-Alert
+            $script:LoggedSev[-1] | Should -Be 'Warning'
+            $script:Logged[-1] | Should -Match '\(1 run\(s\) in a row\)'
+        }
+
+        It 'logs a non-transient failure at Error at once, without retrying' {
+            $script:GraphThrows = $true
+            $script:GraphError = 'Something we do not understand'
+            $null = Invoke-Alert
+            $script:GraphCalls | Should -Be 1
+            $script:LoggedSev[-1] | Should -Be 'Error'
+        }
     }
 }

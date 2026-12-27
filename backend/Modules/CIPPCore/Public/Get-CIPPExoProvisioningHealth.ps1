@@ -30,7 +30,9 @@ function Get-CIPPExoProvisioningHealth {
     param(
         [Parameter(Mandatory = $true)]
         [string]$TenantFilter,
-        [int]$GraceHours = 24
+        [int]$GraceHours = 24,
+        # Wait between Get-OrganizationConfig attempts; tests pass 0.
+        [int]$RetryDelaySeconds = 20
     )
 
     $Now = [datetime]::UtcNow
@@ -118,8 +120,19 @@ function Get-CIPPExoProvisioningHealth {
     # --- OrganizationConfig ----------------------------------------------------------------------------------------
     $ExoReachable = $false
     try {
-        $OrgConfig = New-ExoRequest -tenantid $TenantFilter -cmdlet 'Get-OrganizationConfig' -Select 'Name,Guid,IsDehydrated,IsValid,WhenCreated,AdminDisplayVersion' -ErrorAction Stop | Select-Object -First 1
-        if ($null -eq $OrgConfig) { throw 'Get-OrganizationConfig returned nothing' }
+        # Up to 3 attempts: a 403 or a null reference from one call (12/26: aspendora.com, 3endt.com) is not a
+        # tenant whose Exchange failed to provision.
+        $OrgConfig = $null
+        for ($Attempt = 1; $Attempt -le 3; $Attempt++) {
+            try {
+                $OrgConfig = New-ExoRequest -tenantid $TenantFilter -cmdlet 'Get-OrganizationConfig' -Select 'Name,Guid,IsDehydrated,IsValid,WhenCreated,AdminDisplayVersion' -ErrorAction Stop | Select-Object -First 1
+                if ($null -eq $OrgConfig) { throw 'Get-OrganizationConfig returned nothing' }
+                break
+            } catch {
+                if ($Attempt -ge 3 -or -not (Test-CIPPTransientReadError -ErrorText (Get-ExoHealthError $_))) { throw }
+                if ($RetryDelaySeconds -gt 0) { Start-Sleep -Seconds $RetryDelaySeconds }
+            }
+        }
         $ExoReachable = $true
         if ($OrgConfig.IsValid -eq $false) {
             Add-ExoHealthRow -Check 'OrganizationConfig' -Status 'Warn' -Detail "Exchange organisation $($OrgConfig.Name) answered but reports IsValid = false." -Fix $SupportFix
@@ -141,7 +154,13 @@ function Get-CIPPExoProvisioningHealth {
             # reads like a licence error ("not provisioned").
             $Young = $TenantCreated -and $TenantCreated -gt $Cutoff
             $Errors.Add("Get-OrganizationConfig: $Err")
-            Add-ExoHealthRow -Check 'OrganizationConfig' -Status $(if ($Young) { 'Warn' } else { 'Fail' }) -Detail "Exchange Online did not answer Get-OrganizationConfig$(if ($Young) { " (tenant created $([int]($Now - $TenantCreated).TotalHours) hours ago, may still be provisioning)" }): $Err" -Fix $SupportFix -Errored $true
+            if (Test-CIPPTransientReadError -ErrorText $Err) {
+                # Still an access, throttling or CIPP error after 3 tries: CIPP could not read Exchange, which says
+                # nothing about provisioning. Warn + Errored is logged by the alert, not raised.
+                Add-ExoHealthRow -Check 'OrganizationConfig' -Status 'Warn' -Detail "Could not read Get-OrganizationConfig (3 attempts): $Err" -Fix 'Run the Tenant access check if this repeats; it is an access or service error, not a provisioning failure.' -Errored $true
+            } else {
+                Add-ExoHealthRow -Check 'OrganizationConfig' -Status $(if ($Young) { 'Warn' } else { 'Fail' }) -Detail "Exchange Online did not answer Get-OrganizationConfig$(if ($Young) { " (tenant created $([int]($Now - $TenantCreated).TotalHours) hours ago, may still be provisioning)" }): $Err" -Fix $SupportFix -Errored $true
+            }
         }
     }
 
