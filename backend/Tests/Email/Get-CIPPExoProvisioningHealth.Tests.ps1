@@ -7,7 +7,7 @@
 BeforeAll {
     $RepoRoot = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $PSCommandPath))
     $Modules = Join-Path $RepoRoot 'Modules'
-    foreach ($Name in 'Get-CIPPExoProvisioningHealth.ps1', 'Get-CIPPAlertFailureSeverity.ps1') {
+    foreach ($Name in 'Get-CIPPExoProvisioningHealth.ps1', 'Get-CIPPAlertFailureSeverity.ps1', 'Test-CIPPTransientReadError.ps1') {
         $Path = Get-ChildItem -Path $Modules -Recurse -Filter $Name -File | Select-Object -First 1 -ExpandProperty FullName
         if (-not $Path) { throw "Could not locate $Name" }
         . $Path
@@ -16,6 +16,7 @@ BeforeAll {
     function New-GraphGetRequest { [CmdletBinding()] param($uri, $tenantid, $AsApp, [switch]$ComplexFilter) }
     function New-ExoRequest { [CmdletBinding()] param($tenantid, $cmdlet, $cmdParams, $Select, $Anchor, $useSystemMailbox) }
     function Get-CippException { [CmdletBinding()] param($Exception) @{ NormalizedError = "$($Exception.Exception.Message)" } }
+    function Start-Sleep { param($Seconds) }
 
     $script:SavedRoot = $env:CIPPRootPath
     $env:CIPPRootPath = $RepoRoot
@@ -237,6 +238,34 @@ Describe 'Get-CIPPExoProvisioningHealth' {
                 (Row $R $Name).Status | Should -Be 'Info'
             }
             Should -Invoke New-ExoRequest -Times 0 -ParameterFilter { $cmdlet -eq 'Get-RoleGroup' }
+        }
+
+        It 'retries a transient Get-OrganizationConfig failure and passes when a later attempt answers' {
+            $script:OrgCalls = 0
+            Mock New-ExoRequest -ParameterFilter { $cmdlet -eq 'Get-OrganizationConfig' } {
+                $script:OrgCalls++
+                if ($script:OrgCalls -lt 3) { throw 'Response status code does not indicate success: 403' }
+                [pscustomobject]$script:F.OrgConfig
+            }
+            (Row (Get-CIPPExoProvisioningHealth -TenantFilter 'contoso.com') 'OrganizationConfig').Status | Should -Be 'Pass'
+            $script:OrgCalls | Should -Be 3
+        }
+
+        It 'reports a read that keeps failing for an access or CIPP reason as Warn and errored, not Fail (12/26)' {
+            foreach ($Err in 'Response status code does not indicate success: 403', 'Object reference not set to an instance of an object.') {
+                $script:F.Throw['Get-OrganizationConfig'] = $Err
+                $Row = Row (Get-CIPPExoProvisioningHealth -TenantFilter 'contoso.com') 'OrganizationConfig'
+                $Row.Status | Should -Be 'Warn'
+                $Row.Errored | Should -BeTrue
+                $Row.Detail | Should -Match 'Could not read'
+            }
+            Should -Invoke New-ExoRequest -Times 6 -Exactly -ParameterFilter { $cmdlet -eq 'Get-OrganizationConfig' }
+        }
+
+        It 'does not retry an error that is not transient' {
+            $script:F.Throw['Get-OrganizationConfig'] = 'The tenant is not provisioned for Exchange Online'
+            $null = Get-CIPPExoProvisioningHealth -TenantFilter 'contoso.com'
+            Should -Invoke New-ExoRequest -Times 1 -Exactly -ParameterFilter { $cmdlet -eq 'Get-OrganizationConfig' }
         }
 
         It 'only warns while the tenant is younger than the grace period' {

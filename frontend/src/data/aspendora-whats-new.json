@@ -3,6 +3,13 @@
   "areas": ["Identity", "Email", "Endpoint", "Teams & SharePoint", "Tenant", "Security", "Alerts", "Integrations", "Platform"],
   "entries": [
     {
+      "id": "alert-read-failures-not-findings",
+      "date": "2026-12-26",
+      "title": "Alerts no longer email when CIPP just couldn't read the tenant",
+      "area": "Alerts",
+      "summary": "The storage quota and Exchange provisioning alerts now retry a failed read up to 3 times. A read that still fails for an access, throttling or service reason is logged as a warning instead of emailed as a tenant problem; the storage alert escalates to an error only after 3 failed runs in a row."
+    },
+    {
       "id": "stale-device-approval-guard",
       "date": "2026-12-26",
       "title": "Stale devices: nothing is disabled or deleted without an approved list",

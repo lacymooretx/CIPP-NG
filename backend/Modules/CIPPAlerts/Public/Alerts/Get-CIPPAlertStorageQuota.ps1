@@ -40,7 +40,9 @@ function Get-CIPPAlertStorageQuota {
         [Alias('input')]
         $InputValue,
         [Parameter(Mandatory)]
-        $TenantFilter
+        $TenantFilter,
+        # Wait between usage-report attempts; tests pass 0.
+        [int]$RetryDelaySeconds = 15
     )
 
     $Threshold = if ($InputValue.StorageQuotaPercent) { [int]$InputValue.StorageQuotaPercent } else { 85 }
@@ -57,15 +59,41 @@ function Get-CIPPAlertStorageQuota {
         return
     }
 
-    try {
-        $Mailboxes = New-GraphGetRequest -tenantid $TenantFilter -AsApp $true `
-            -uri "https://graph.microsoft.com/beta/reports/getMailboxUsageDetail(period='D7')?`$format=application/json&`$top=999"
-    } catch {
-        $ErrorMessage = Get-CippException -Exception $_
-        Write-LogMessage -API 'Alerts' -tenant $TenantFilter -sev Error -LogData $ErrorMessage `
-            -message "Storage quota alert: could not read mailbox usage: $($ErrorMessage.NormalizedError)"
+    # The usage report sometimes fails with Graph's generic "The request could not be completed" (12/26, aspendora.com
+    # and imtecservices.com together). Up to 3 attempts; a read that still fails for a transient reason is logged at
+    # Warning, so it does not email, until it has failed 3 runs in a row (CippStorageAlertState, RowKey ReadFailures).
+    $FailTable = Get-CIPPTable -TableName 'CippStorageAlertState'
+    $Mailboxes = $null
+    $ReadError = $null
+    for ($Attempt = 1; $Attempt -le 3; $Attempt++) {
+        try {
+            $Mailboxes = New-GraphGetRequest -tenantid $TenantFilter -AsApp $true `
+                -uri "https://graph.microsoft.com/beta/reports/getMailboxUsageDetail(period='D7')?`$format=application/json&`$top=999"
+            $ReadError = $null
+            break
+        } catch {
+            $ReadError = Get-CippException -Exception $_
+            if ($Attempt -ge 3 -or -not (Test-CIPPTransientReadError -ErrorText "$($ReadError.NormalizedError) $_")) { break }
+            if ($RetryDelaySeconds -gt 0) { Start-Sleep -Seconds $RetryDelaySeconds }
+        }
+    }
+    if ($ReadError) {
+        $Streak = 1
+        try {
+            $FailRow = Get-CIPPAzDataTableEntity @FailTable -Filter "PartitionKey eq '$TenantFilter' and RowKey eq 'ReadFailures'" | Select-Object -First 1
+            if ($FailRow -and $FailRow.Count) { $Streak = [int]$FailRow.Count + 1 }
+            $null = Add-CIPPAzDataTableEntity @FailTable -Force -Entity @{ PartitionKey = [string]$TenantFilter; RowKey = 'ReadFailures'; Count = [int]$Streak; LastError = [string]$ReadError.NormalizedError }
+        } catch { }
+        $Sev = Get-CIPPAlertFailureSeverity -ErrorText "$($ReadError.NormalizedError)"
+        if ($Sev -eq 'Error' -and $Streak -lt 3 -and (Test-CIPPTransientReadError -ErrorText "$($ReadError.NormalizedError)")) { $Sev = 'Warning' }
+        Write-LogMessage -API 'Alerts' -tenant $TenantFilter -sev $Sev -LogData $ReadError `
+            -message "Storage quota alert: could not read mailbox usage ($Streak run(s) in a row): $($ReadError.NormalizedError)"
         return
     }
+    try {
+        $FailRow = Get-CIPPAzDataTableEntity @FailTable -Filter "PartitionKey eq '$TenantFilter' and RowKey eq 'ReadFailures'" | Select-Object -First 1
+        if ($FailRow) { $null = Remove-CIPPAzDataTableEntity @FailTable -Entity $FailRow -Force }
+    } catch { }
 
     $Risk = Get-CIPPMailboxQuotaRisk -Mailboxes $Mailboxes -RiskPercent $Threshold
 
